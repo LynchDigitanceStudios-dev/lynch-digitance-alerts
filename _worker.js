@@ -246,6 +246,8 @@ const handlers = {
       return ajson({ error: 'Not found' }, 404);
     }
 
+    if (url.pathname === '/claim') return handleClaim(request, env);
+
     if (url.pathname === '/admin/login' || url.pathname.startsWith('/admin/') && url.pathname !== '/admin/') {
       if (request.method === 'OPTIONS') return new Response(null, { headers: CORS_ACCT });
       if (!env.ACCOUNTS) return ajson({ error: 'Accounts are not set up yet.' }, 503);
@@ -340,7 +342,7 @@ function failSoft(request, e) {
   const p = new URL(request.url).pathname;
   console.error('worker error', String(e).slice(0, 200));
   if (p.startsWith('/tg/')) return new Response('busy', { status: 503 });          // Telegram retries by itself
-  if (/^\/(account|relay|admin|ping|announce)/.test(p)) {
+  if (/^\/(account|relay|admin|ping|announce|claim)/.test(p)) {
     return ajson({ error: 'The service is very busy right now. Please try again in a little while.', busy: true }, 503);
   }
   return new Response('Service temporarily unavailable', { status: 503 });
@@ -761,6 +763,39 @@ async function handlePing(request, env) {
     await env.ACCOUNTS.put(key, '1', { metadata: { c: m.c || now, s: now, v, ch, a } });
   }
   return ajson({ ok: true });
+}
+
+/* ---- one delivery per bot, not one per install ----
+ * One person can wire the same Telegram bot (and chat) into several installs. Each install
+ * used to send every studio notice to that bot, so one person got the announcement once per
+ * copy. Now an install asks first, with a SHA-256 of its channel + credentials — the raw token
+ * and chat id never leave the browser and the hash reveals nothing — and only the first asker
+ * for a given notice gets "go". D1's PRIMARY KEY makes the answer exact, even when two installs
+ * ask at the same second. No D1 row, no answer: we say yes rather than lose the message. */
+let CLAIMS_READY = false;
+async function handleClaim(request, env) {
+  if (request.method === 'OPTIONS') return new Response(null, { headers: CORS_ACCT });
+  if (request.method !== 'POST') return ajson({ error: 'POST only' }, 405);
+  let b = {}; try { b = await request.json(); } catch { return ajson({ error: 'Bad request' }, 400); }
+  const k = String(b.k || '').trim();
+  const h = String(b.h || '').trim().toLowerCase();
+  if (!/^[a-zA-Z0-9:._-]{1,80}$/.test(k) || !/^[a-f0-9]{64}$/.test(h)) return ajson({ error: 'Bad request' }, 400);
+  if (!env.DB) return ajson({ go: true });
+  try {
+    if (!CLAIMS_READY) {
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS claims (k TEXT NOT NULL, h TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (k, h))').run();
+      CLAIMS_READY = true;
+    }
+    const r = await env.DB.prepare('INSERT OR IGNORE INTO claims (k, h, at) VALUES (?, ?, ?)')
+      .bind(k, h, Date.now()).run();
+    const first = !!(r && r.meta && r.meta.changes > 0);
+    if (first) {
+      try { await env.DB.prepare('DELETE FROM claims WHERE at < ?').bind(Date.now() - 60 * 86400e3).run(); } catch (e) { /* prune is best-effort */ }
+    }
+    return ajson({ go: first });
+  } catch (e) {
+    return ajson({ go: true });        // ledger hiccup: deliver anyway, never swallow a notice
+  }
 }
 
 /* ---- announcements: you write one in the admin page; every extension picks it up on its next check
