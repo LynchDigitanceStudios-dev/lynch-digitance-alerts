@@ -126,6 +126,7 @@ channel and to the test message.
 | Unread badge | gold count on the toolbar icon of alerts since you last opened the popup; per-account breakdown inside, cleared on open |
 | Desktop notification | also pop a Chrome notification |
 | Privacy mode | sender + account only, no message text leaves your machine |
+| Buyer online alerts | one short Telegram alert when a buyer in the inbox goes from offline to online (same buyer at most once per 30 minutes; only while the inbox tab is open) |
 | Delivery channel | CallMeBot / Telegram / webhook |
 | Max message characters | truncation length, default 500 |
 | Mute 1h | silence without disabling |
@@ -155,6 +156,7 @@ place to look.
 ## Known limits
 
 - **Browser must be open.** Online-only by design. Closed laptop = no alerts.
+- **Buyer online alerts read the inbox list**, so they only fire while a Fiverr inbox tab is open. Fiverr's presence markup is not public; if a redesign hides it, open Advanced → Troubleshooting → **Check online detection** and send the copied report.
 - CallMeBot is a free third-party relay — occasional slow minutes, and it can go down.
   Telegram is the more dependable channel if you'll accept it.
 - Fiverr's JSON schema isn't public, so the payload reader uses heuristics rather than

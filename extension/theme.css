@@ -1,0 +1,54 @@
+/* Lynch Digitance brand tokens + shared chrome. Light is the default; [data-theme=dark] flips every colour. */
+:root{
+  --paper:#F4F8F5;--paper-2:#E6EFEB;
+  --ink:#F4F8F5;--ink-2:#E6EFEB;            /* legacy names still used by page rules */
+  --panel:#FFFFFF;--panel-2:#F0F6F3;
+  --line:rgba(200,100,43,.32);--line-soft:#D2DFDA;
+  --text:#0B3A41;--muted:#3C6065;--faint:#5F8083;
+  --gold:#C8642B;--gold-lt:#D97F45;--gold-dk:#8A3F12;--gold-ink:#FFFFFF;
+  --ok:#157A4C;--bad:#B3392C;
+  --glass:rgba(11,58,65,.05);--glass-line:rgba(11,58,65,.10);
+  --hover:rgba(200,100,43,.10);
+  --shadow:0 18px 42px -30px rgba(11,58,65,.55);
+  --stars-off:#CFDCD7;
+  --overlay:rgba(11,58,65,.45);
+  --code-bg:#E6EFEB;
+  color-scheme:light;
+}
+[data-theme=dark]{
+  --paper:#0A161B;--paper-2:#0E2027;
+  --ink:#0A161B;--ink-2:#0E2027;
+  --panel:#102830;--panel-2:#14313A;
+  --line:rgba(217,122,61,.24);--line-soft:rgba(255,255,255,.08);
+  --text:#F2F6F4;--muted:#9FB6B4;--faint:#7D9695;
+  --gold:#D97A3D;--gold-lt:#F2B583;--gold-dk:#A6511F;--gold-ink:#16120A;
+  --ok:#4AD991;--bad:#FF8F8F;
+  --glass:rgba(255,255,255,.05);--glass-line:rgba(255,255,255,.10);
+  --hover:rgba(217,122,61,.14);
+  --shadow:0 22px 48px -28px rgba(0,0,0,.7);
+  --stars-off:rgba(255,255,255,.18);
+  --overlay:rgba(5,12,24,.78);
+  --code-bg:#081114;
+  color-scheme:dark;
+}
+html{background:var(--paper)}
+::selection{background:rgba(200,100,43,.25)}
+
+/* brand lock-up */
+.brandchip{width:32px;height:32px;flex:none;border-radius:9px;background:#000;overflow:hidden;display:block;box-shadow:0 8px 18px -10px rgba(0,0,0,.55)}
+.brandchip img{width:100%;height:100%;object-fit:cover;display:block}
+.brandtext{line-height:1.15;min-width:0}
+.brandtext b{display:block;font-size:13.5px;font-weight:800;letter-spacing:-.01em;color:var(--text);white-space:nowrap}
+.brandtext b span{color:var(--gold)}
+.brandtext small{display:block;margin-top:2px;font-size:9px;font-weight:800;letter-spacing:.24em;text-transform:uppercase;color:var(--gold)}
+
+/* light/dark pill */
+.themebtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 11px;border-radius:999px;
+  border:1px solid var(--line-soft);background:var(--panel);color:var(--muted);
+  font:inherit;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap;
+  transition:border-color .18s,color .18s,background .18s}
+.themebtn:hover{border-color:var(--gold);color:var(--gold);background:var(--hover)}
+.themebtn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+/* card shadow used by both pages */
+.cardlift{box-shadow:var(--shadow)}

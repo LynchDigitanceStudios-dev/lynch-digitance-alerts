@@ -12,7 +12,7 @@
   if (window.__fvn_hooked) return;
   window.__fvn_hooked = true;
 
-  const INTEREST = /(conversation|message|inbox|notification|activity|order)/i;
+  const INTEREST = /(conversation|message|inbox|notification|activity|order|presence|online)/i;
 
   function emit(url, text, serverDate) {
     if (!text || text.length > 400000) return;
@@ -62,9 +62,12 @@
     window.WebSocket = function (...args) {
       const ws = new _WS(...args);
       ws.addEventListener('message', (ev) => {
-        if (typeof ev.data === 'string' && ev.data[0] === '{') {
-          emit('ws:' + args[0], ev.data);
-        }
+        if (typeof ev.data !== 'string') return;
+        // Engine.IO / socket.io frames arrive as `42["event",{...}]` (or `0{...}`).
+        // Strip the packet prefix so the JSON is still readable downstream.
+        const raw = ev.data;
+        const text = /^\s*[{\[]/.test(raw) ? raw : (/^\s*\d+\s*[{\[]/.test(raw) ? raw.replace(/^\s*\d+/, '') : '');
+        if (text) emit('ws:' + args[0], text);
       });
       return ws;
     };

@@ -33,6 +33,16 @@ const UPDATE_MANIFEST_URLS = [
  * LYNCH ALERTS SITE/ai-worker. */
 const AI_ENDPOINT = 'https://alerts-ai.lynchdigitancestudios.workers.dev/chat';
 
+/* Creating an alarm with a name that already exists REPLACES it and resets its
+ * countdown. This worker starts on dozens of events, so creating alarms at the top
+ * level every start could keep pushing the reply poll back — which is what makes
+ * the Telegram Reply button feel dead. Only create what is missing. */
+function ensureAlarm(name, info) {
+  chrome.alarms.get(name)
+    .then(a => { if (!a) chrome.alarms.create(name, info); })
+    .catch(() => {});
+}
+
 const DEFAULTS = {
   enabled: true,
   channel: 'telegram',      // 'telegram' | 'callmebot' | 'webhook'
@@ -50,23 +60,46 @@ const DEFAULTS = {
   privacyMode: false,       // omit message body, send sender + account only
   debugMode: false,         // capture raw Fiverr signals for troubleshooting
   desktopNotif: true,
+  onlineAlerts: true,       // tell me when a buyer in the inbox goes from offline to online
   quietUntil: 0,
   maxLen: 500
 };
 
-/* Settings that used to be on the Settings page. They are fixed now: nobody has to configure them. */
-const FIXED = {
-  enabled: true, desktopNotif: true, privacyMode: false, debugMode: false,
-  watchdog: true, watchdogMins: 20, heartbeatHours: 8, shareInstall: true, accountLabels: {}
-};
+/* Settings that used to be on the Settings page. They are fixed now: nobody has to configure them.
+   debugMode is NOT fixed: Advanced writes it to storage and the diagnose check must see the real value. */
+/* Everything the popup exposes is stored and read back as-is — no key is forced,
+   or the switch would look saved while the worker ignored it. Only debugMode has
+   special handling (Advanced writes it and the diagnose check must see it). */
 async function cfg() {
   const { fvnAdv = {} } = await chrome.storage.local.get('fvnAdv');       // set on the Advanced page
-  return { ...DEFAULTS, ...(await chrome.storage.local.get(DEFAULTS)), ...FIXED, ...fvnAdv, shareInstall: true };
+  return { ...DEFAULTS, ...(await chrome.storage.local.get(DEFAULTS)), ...fvnAdv };
 }
-// Clear whatever older versions or synced accounts stored for those settings, but keep Advanced choices.
-chrome.runtime.onInstalled.addListener(async () => {
-  const { fvnAdv = {} } = await chrome.storage.local.get('fvnAdv');
-  await chrome.storage.local.set({ ...FIXED, ...fvnAdv });
+
+/* -------------------------------------------------- keep an inbox tab alive
+ * Buyer-online detection reads what the Fiverr page fetches, so it needs a Fiverr
+ * page open — the extension never asks Fiverr anything itself. Once alerts are set
+ * up, park a pinned, unfocused inbox tab so presence works from a cold start.
+ * Deliberately NO timed reload: every reload restarts the watcher, which silently
+ * re-learns who is already online, so frequent reloads would swallow alerts. */
+let inboxOpenBusy = false, inboxOpenAt = 0;
+async function ensureInboxTab() {
+  if (inboxOpenBusy || Date.now() - inboxOpenAt < 5000) return;
+  inboxOpenBusy = true;
+  try {
+    const c = await cfg();
+    if (c.enabled === false) return;
+    if (!c.tgToken || !c.tgChatId) return;      // not set up yet — nothing to watch for
+    const open = await chrome.tabs.query({ url: 'https://*.fiverr.com/inbox*' });
+    if (open.length) return;
+    inboxOpenAt = Date.now();
+    await chrome.tabs.create({ url: 'https://www.fiverr.com/inbox', active: false, pinned: true });
+  } catch {} finally { inboxOpenBusy = false; }
+}
+chrome.runtime.onInstalled.addListener(ensureInboxTab);
+chrome.runtime.onStartup.addListener(ensureInboxTab);
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area !== 'local') return;
+  if (ch.tgToken || ch.tgChatId || ch.enabled) ensureInboxTab();
 });
 
 // ---------------------------------------------------------------- dedupe
@@ -100,7 +133,7 @@ async function isDupe(fp) {
 // ---------------------------------------------------------------- format
 const ICONS = {
   message: '💬', notification: '🔔', brief: '📋',
-  order: '🛒', review: '⭐', alert: '⚠️'
+  order: '🛒', review: '⭐', alert: '⚠️', online: '🟢'
 };
 const LOUD = { order: 'NEW ORDER', brief: 'BRIEF', review: 'REVIEW' };
 
@@ -138,6 +171,23 @@ function format(e, c) {
   ].join('\n');
 }
 
+/* "Buyer came online" alert. Keeps the same header lines (account + From + link)
+   as a message alert, so swipe-replying to it still routes to the right buyer. */
+function formatOnline(e, c) {
+  const label = (c.accountLabels || {})[e.account];
+  const who = label ? `${label} (${e.account})` : e.account;
+  const buyer = e.fromUser || e.from;
+  return [
+    'LYNCH DIGITANCE · ALERTS' + (c.fvnMaint && c.fvnMaint.on ? (c.fvnMaint.kind === 'update' ? ' · ⬆️ UPDATE REQUIRED' : ' · 🔧 UNDERGOING MAINTENANCE') : ''),
+    `🟢 Fiverr · ${who}`,
+    `From: ${buyer}`,
+    '',
+    `🎯 ${buyer} just came online.`,
+    '',
+    e.url && e.url.startsWith('http') ? e.url : 'https://www.fiverr.com/inbox'
+  ].join('\n');
+}
+
 /* Telegram caps one message at 4096 characters. A long buyer message is never cut: it is split
  * at a word boundary into numbered parts. Every part repeats the 3 header lines and the link, so
  * swipe-replying to ANY part still routes to the right account and buyer. */
@@ -162,7 +212,71 @@ function tgParts(text) {
 }
 
 // ---------------------------------------------------------------- delivery
-async function send(text, c, kb) {
+/* Files are read here first, with your Fiverr session, and uploaded to Telegram
+   as real files. That matters on a phone: a file stored in Telegram opens
+   without a Fiverr login, while a Fiverr link asks for one. If the file cannot
+   be read (expired URL, >19 MB, network), Telegram is asked to fetch the URL;
+   only if that also fails is a link sent, so the buyer's file is never lost. */
+async function fetchFileBlob(url) {
+  try {
+    const r = await fetch(url, { credentials: 'include' });
+    if (!r.ok) return null;
+    const blob = await r.blob();
+    if (!blob.size || blob.size > 19 * 1024 * 1024) return null;
+    return blob;
+  } catch { return null; }
+}
+
+const EXT_FOR = {
+  'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/heic': '.heic',
+  'video/mp4': '.mp4', 'video/webm': '.webm', 'application/pdf': '.pdf',
+  'application/zip': '.zip', 'text/plain': '.txt', 'text/csv': '.csv'
+};
+
+async function tgUpload(c, a, blob, kb) {
+  const img = a.kind === 'image';
+  const vid = a.kind === 'video';
+  const method = img ? 'sendPhoto' : vid ? 'sendVideo' : 'sendDocument';
+  const field = img ? 'photo' : vid ? 'video' : 'document';
+  const name = a.name || (img ? 'Photo' : vid ? 'Video' : 'File');
+  let fname = name.replace(/[\\/:*?"<>|]/g, '-').slice(0, 80);
+  if (!/\.[a-z0-9]{2,6}$/i.test(fname)) fname += EXT_FOR[blob.type] || '';
+  const fd = new FormData();
+  fd.append('chat_id', c.tgChatId);
+  fd.append('caption', ('📎 ' + name).slice(0, 200));
+  if (kb) fd.append('reply_markup', JSON.stringify(kb));
+  fd.append(field, blob, fname || 'file');
+  try {
+    const r = await fetch('https://api.telegram.org/bot' + c.tgToken + '/' + method, { method: 'POST', body: fd });
+    return await r.json();
+  } catch (e) { return { ok: false, description: String(e) }; }
+}
+
+async function tgFile(c, a, kb) {
+  if (!a || !a.url) return;
+  const img = a.kind === 'image';
+  const vid = a.kind === 'video';
+  const method = img ? 'sendPhoto' : vid ? 'sendVideo' : 'sendDocument';
+  const field = img ? 'photo' : vid ? 'video' : 'document';
+  const name = a.name || (img ? 'Photo' : vid ? 'Video' : 'File');
+
+  const blob = await fetchFileBlob(a.url);
+  if (blob) {
+    const u = await tgUpload(c, a, blob, kb);
+    if (u && u.ok) return;
+  }
+
+  const j = await tgApi(c.tgToken, method, Object.assign(
+    { chat_id: c.tgChatId, [field]: a.url, caption: ('📎 ' + name).slice(0, 200) },
+    kb ? { reply_markup: kb } : {}));
+  if (j && j.ok) return;
+  await tgApi(c.tgToken, 'sendMessage', {
+    chat_id: c.tgChatId, disable_web_page_preview: true,
+    text: '📎 ' + name + ' — I could not take this file (it may be too big or expired). It is still on Fiverr:\n' + a.url
+  });
+}
+
+async function send(text, c, kb, atts) {
   try {
     if (c.channel === 'callmebot') {
       if (!c.waNumber || !c.apiKey) return { ok: false, reason: 'missing-number-or-apikey' };
@@ -218,6 +332,7 @@ async function send(text, c, kb) {
         const j = await r.json().catch(() => ({}));
         if (!j.ok) return { ok: false, reason: j.description || ('http-' + r.status) };
       }
+      if (Array.isArray(atts)) for (const a of atts.slice(0, 4)) await tgFile(c, a, kb);
       return { ok: true };
     }
 
@@ -248,7 +363,7 @@ async function drain() {
     while (queue.length) {
       const c = await cfg();
       const item = queue[0];
-      const r = await send(item.text, c, item.kb);
+      const r = await send(item.text, c, item.kb, item.attachments);
       await log({ ts: Date.now(), account: item.account, from: item.from,
                   type: item.type, delivered: r.ok, reason: r.reason || '' });
       if (r.ok) {
@@ -372,7 +487,7 @@ async function checkForUpdate(manual = false) {
 
         if (!manual) {
           const c = await cfg();
-          if (c.enabled) {
+          if (c.enabled && await claimOnce('upd:' + j.version, c)) {
             await send([
               'LYNCH DIGITANCE · ALERTS',
               `⬆️ Update available — v${j.version}`,
@@ -384,12 +499,51 @@ async function checkForUpdate(manual = false) {
           }
         }
       }
+
+      /* Forced update: once releasedAt + gateDays passes, this build is retired
+         and the existing "update required" screen takes over (alerts off, one
+         Telegram notice). "gate": false in version.json is the studio's kill
+         switch, and a missing releasedAt simply keeps the old soft behaviour. */
+      const { fvnGate } = await chrome.storage.local.get('fvnGate');
+      const relAt = typeof j.releasedAt === 'number' ? j.releasedAt : Date.parse(j.releasedAt || '');
+      const gateDays = Number(j.gateDays || 3);
+      if (j.gate !== false && isFinite(relAt) && relAt > 0 && Date.now() >= relAt + gateDays * 86400e3) {
+        const gate = { on: true, kind: 'update', block: true, id: 'gate-' + j.version, version: j.version,
+                       msg: 'Update required — this build has been retired. Download v' + j.version + ' from the site, then reload the extension.' };
+        await chrome.storage.local.set({ fvnGate: gate });
+        await applyMaint(gate, await cfg());
+      } else if (fvnGate && fvnGate.on) {
+        await chrome.storage.local.set({ fvnGate: null });
+        const cur = (await chrome.storage.local.get('fvnMaint')).fvnMaint;
+        if (cur && cur.id === fvnGate.id) await applyMaint(null, await cfg());
+      }
+
+      /* One nudge a day for the days leading up to the deadline. */
+      if (!manual && j.gate !== false && isFinite(relAt) && relAt > 0) {
+        const day = Math.floor((Date.now() - relAt) / 86400e3);
+        const { fvnUpdateNag } = await chrome.storage.local.get('fvnUpdateNag');
+        if (day >= 1 && day < gateDays && (!fvnUpdateNag || fvnUpdateNag.version !== j.version || fvnUpdateNag.day !== day)) {
+          const c2 = await cfg();
+          const left = gateDays - day;
+          if (c2.enabled && await claimOnce('nag:' + j.version + ':' + day, c2)) {
+            await send(['LYNCH DIGITANCE · ALERTS', '⏳ Update v' + j.version, '',
+              'This build stops working in ' + (left === 1 ? '1 day' : left + ' days') + '. Download it when you can:', '', j.url || ''].join('\n'), c2);
+          }
+          await chrome.storage.local.set({ fvnUpdateNag: { version: j.version, day } });
+        }
+      }
       return { ok: true, ...info };
     }
 
     await chrome.storage.local.set({
       fvnUpdate: { available: false, version: local, checked: Date.now() }
     });
+    const { fvnGate } = await chrome.storage.local.get('fvnGate');
+    if (fvnGate && fvnGate.on) {
+      await chrome.storage.local.set({ fvnGate: null });
+      const cur = (await chrome.storage.local.get('fvnMaint')).fvnMaint;
+      if (cur && cur.id === fvnGate.id) await applyMaint(null, await cfg());
+    }
     await refreshBadge();
     return { ok: true, available: false, version: local };
   } catch (e) {
@@ -408,7 +562,7 @@ chrome.notifications.onClicked.addListener(async (id) => {
 
 chrome.runtime.onInstalled.addListener(() => checkForUpdate());
 chrome.runtime.onStartup.addListener(() => checkForUpdate());
-chrome.alarms.create('fvn-update', { periodInMinutes: 360 });   // every 6h
+ensureAlarm('fvn-update', { periodInMinutes: 360 });   // every 6h
 
 /* ---------------------------------------------- install count + announcements
  * Once a day: an anonymous ping (random install id, version, channel, signed-in yes/no),
@@ -418,17 +572,48 @@ chrome.alarms.create('fvn-update', { periodInMinutes: 360 });   // every 6h
  * user's own alert channel (their own Telegram bot), so it reaches everyone, account or not. */
 /* Maintenance switch from the studio: shown in the popup, tagged on every alert, and announced
  * once on the way in and once on the way out. */
+
+/* One copy of a studio notice per bot, not per install: the same Telegram bot can be wired
+   into several installs, and each of them used to send the notice to it. Each install asks
+   the studio first, sending only a SHA-256 of its channel + credentials (the raw token and
+   chat id never leave the browser). If the ledger can't be reached, deliver anyway. */
+async function claimOnce(key, c) {
+  try {
+    const id = c.channel === 'callmebot'
+      ? 'cb|' + String(c.waNumber || '').replace(/\D/g, '') + '|' + (c.apiKey || '')
+      : c.channel === 'webhook' ? 'wh|' + (c.webhookUrl || '')
+      : 'tg|' + (c.tgToken || '') + '|' + (c.tgChatId || '');
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('lda|' + id));
+    const h = Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+    const r = await fetch(ACCT_API + '/claim', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ k: key, h })
+    });
+    if (!r.ok) return true;
+    const j = await r.json().catch(() => ({}));
+    return j.go !== false;
+  } catch { return true; }
+}
+
 async function applyMaint(m, c) {
+  const { fvnGate, fvnMaint, fvnMaintSeen } = await chrome.storage.local.get(['fvnGate', 'fvnMaint', 'fvnMaintSeen']);
+  const local = chrome.runtime.getManifest().version;
+  // The forced-update gate outlives a server "no maintenance" answer; only a newer build clears it.
+  // Once the running build has caught up the gate is stale even before the 6-hour check clears it.
+  if (fvnGate && fvnGate.on) {
+    const gv = fvnGate.version || String(fvnGate.id || '').replace(/^gate-/, '');
+    if (!gv || newerThan(gv, local)) m = fvnGate;
+  }
   // A notice can be limited to builds older than m.minVersion ("update required"): a build that is already
   // new enough simply ignores it.
-  if (m && m.on && m.minVersion && !newerThan(m.minVersion, chrome.runtime.getManifest().version)) m = { on: false, id: m.id };
-  const { fvnMaint, fvnMaintSeen } = await chrome.storage.local.get(['fvnMaint', 'fvnMaintSeen']);
+  if (m && m.on && m.minVersion && !newerThan(m.minVersion, local)) m = { on: false, id: m.id };
+  m = m || { on: false };
   const was = !!(fvnMaint && fvnMaint.on);
   const upd = m.kind === 'update';
   await chrome.storage.local.set({ fvnMaint: m.on ? { on: true, msg: m.msg || '', id: m.id, kind: m.kind || '', block: !!m.block } : null });
   const key = (m.id || '') + ':' + (m.on ? 1 : 0);
   if (key !== fvnMaintSeen && (m.on || was)) {
-    if (c.enabled) {
+    if (c.enabled && await claimOnce('maint:' + key, c)) {
       await send(m.on
         ? ['LYNCH DIGITANCE · ALERTS', upd ? '⬆️ UPDATE REQUIRED' : '🔧 UNDERGOING MAINTENANCE', '', m.msg || 'Alerts may be delayed.'].join('\n')
         : ['LYNCH DIGITANCE · ALERTS', '✅ Back to normal', '', 'Maintenance is finished. Alerts are running as usual.'].join('\n'), c);
@@ -457,15 +642,30 @@ async function fvnAnnounceAndPing() {
     if (a && a.maint) await applyMaint(a.maint, c);
     // "Only installs older than X": an extension already at that version (or newer) ignores it.
     const eligible = !a || !a.minVersion || newerThan(a.minVersion, chrome.runtime.getManifest().version);
+    // The popup banner mirrors the latest announcement. Shown on every tab, until dismissed
+    // (per notice id) or replaced/cleared from the admin page. Purely passive: no Fiverr calls.
+    if (r2.ok) {
+      const { fvnBanner = null, fvnBannerSeen = '' } = await chrome.storage.local.get(['fvnBanner', 'fvnBannerSeen']);
+      const bn = a && eligible && a.id && a.banner && a.banner.text && Date.now() - (a.at || 0) < 30 * 86400e3
+        ? a.banner : null;
+      if (bn && a.id !== fvnBannerSeen) {
+        if (!fvnBanner || fvnBanner.id !== a.id) {
+          await chrome.storage.local.set({ fvnBanner: { id: a.id, title: bn.title || a.title || '',
+            text: bn.text, link: bn.link || '', label: bn.label || '' } });
+        }
+      } else if (fvnBanner) {
+        await chrome.storage.local.remove('fvnBanner');
+      }
+    }
     if (a && a.id && eligible && a.id !== st.fvnAnnSeen && Date.now() - (a.at || 0) < 30 * 86400e3) {
-      if (c.enabled) {
+      if (c.enabled && await claimOnce('ann:' + a.id, c)) {
         await send(['LYNCH DIGITANCE · ALERTS', '📣 ' + (a.title || 'Update from the studio'), '', a.text].join('\n'), c);
       }
       await chrome.storage.local.set({ fvnAnnSeen: a.id });
     }
   } catch (e) { /* try again at the next check */ }
 }
-chrome.alarms.create('fvn-announce', { periodInMinutes: 15 });   // cheap: one tiny GET
+ensureAlarm('fvn-announce', { periodInMinutes: 15 });   // cheap: one tiny GET
 chrome.runtime.onInstalled.addListener(() => fvnAnnounceAndPing());
 chrome.runtime.onStartup.addListener(() => fvnAnnounceAndPing());
 
@@ -495,17 +695,17 @@ function isRealUser(u) {
 
 /* One-time repair for storage written by earlier builds. */
 async function purgePhantomAccounts() {
-  const { fvnAccounts = {}, fvnWatchdog = {}, fvnUnseen = {} } =
-    await chrome.storage.local.get(['fvnAccounts', 'fvnWatchdog', 'fvnUnseen']);
+  const { fvnAccounts = {}, fvnWatchdog = {}, fvnUnseen = {}, fvnUnreadNow = {} } =
+    await chrome.storage.local.get(['fvnAccounts', 'fvnWatchdog', 'fvnUnseen', 'fvnUnreadNow']);
 
   let removed = 0;
-  for (const store of [fvnAccounts, fvnWatchdog, fvnUnseen]) {
+  for (const store of [fvnAccounts, fvnWatchdog, fvnUnseen, fvnUnreadNow]) {
     for (const k of Object.keys(store)) {
       if (!isRealUser(k)) { delete store[k]; removed++; }
     }
   }
   if (removed) {
-    await chrome.storage.local.set({ fvnAccounts, fvnWatchdog, fvnUnseen });
+    await chrome.storage.local.set({ fvnAccounts, fvnWatchdog, fvnUnseen, fvnUnreadNow });
     await refreshBadge();
   }
   return removed;
@@ -534,8 +734,8 @@ async function runWatchdog() {
   const c = await cfg();
   if (!c.enabled) return;
 
-  const { fvnAccounts = {}, fvnWatchdog = {}, fvnUnread = {} } =
-    await chrome.storage.local.get(['fvnAccounts', 'fvnWatchdog', 'fvnUnread']);
+  const { fvnAccounts = {}, fvnWatchdog = {}, fvnUnreadNow = {} } =
+    await chrome.storage.local.get(['fvnAccounts', 'fvnWatchdog', 'fvnUnreadNow']);
 
   const now = Date.now();
   const limit = Math.max(5, c.watchdogMins) * 60 * 1000;
@@ -569,7 +769,7 @@ async function runWatchdog() {
       delete fvnWatchdog[user];
       changed = true;
       queue.push({
-        text: backOnlineText(user, awayMs + limit, fvnUnread[user] || 0, true),
+        text: backOnlineText(user, awayMs + limit, fvnUnreadNow[user] || 0, true),
         account: user, from: 'Watchdog', type: 'alert'
       });
     }
@@ -619,7 +819,7 @@ async function runHeartbeat() {
   drain();
 }
 
-chrome.alarms.create('fvn-watchdog', { periodInMinutes: 5 });
+ensureAlarm('fvn-watchdog', { periodInMinutes: 5 });
 /* Dashboard snapshots were removed. Clean up what an earlier build may have
    left behind: the timer, the saved settings, and the screenshot permission. */
 async function removeSnapshotLeftovers() {
@@ -715,7 +915,7 @@ chrome.runtime.onStartup.addListener(() => { syncNow(); });
 
 // Fresh install: open the settings page so the sign-up prompt is seen straight away.
 chrome.runtime.onInstalled.addListener(d => { if (d.reason === 'install') chrome.runtime.openOptionsPage(); });
-chrome.alarms.create('fvn-sync', { periodInMinutes: 15 });
+ensureAlarm('fvn-sync', { periodInMinutes: 15 });
 
 /* ============================================================ REPLY FROM TELEGRAM
  * Optional, OFF by default. You swipe-reply to an alert in Telegram; the relay (our
@@ -730,13 +930,21 @@ chrome.alarms.create('fvn-sync', { periodInMinutes: 15 });
 const REPLY_PER_HOUR = 15;
 const sleepMs = ms => new Promise(r => setTimeout(r, ms));
 const acksFor = {};                 // account -> ids to acknowledge on the next poll
-let replyBusy = false, replyTickN = 0;
+let replyBusy = false;
 
-const RC_DEF = { replyEnabled: false, replyAccounts: {}, replyMode: 'live', replyConfirm: true,
+// replyEnabled on by default. The key is only written when someone touches the switch,
+// so "absent" = never chose = on; an explicit false stays off.
+const RC_DEF = { replyEnabled: true, replyAccounts: {}, replyMode: 'live', replyConfirm: true,
                  replySeen: [], replyPending: {}, replySent: {} };
 // One switch: when replies are on they work for every account in this browser, and every send is confirmed in Telegram.
 const replyCfg = async () => ({ ...(await chrome.storage.local.get(RC_DEF)), replyMode: 'live', replyConfirm: true });
 const REPLY_BTN = { inline_keyboard: [[{ text: '↩️ Reply', callback_data: 'rp' }]] };
+/* On the "sent" confirmation: correct a mistake without leaving Telegram.
+   Full reply_markup shape — merging a bare {inline_keyboard} into the request body
+   puts it at the top level, where Telegram ignores it (buttons silently vanish). */
+const SENT_KB = { reply_markup: { inline_keyboard: [[
+  { text: '✏️ Edit', callback_data: 'fvl' }, { text: '🗑 Delete', callback_data: 'fvd' }
+]] } };
 async function setReplyState(state, extra) {
   await chrome.storage.local.set({ replyState: Object.assign({ at: Date.now(), state }, extra || {}) });
 }
@@ -750,6 +958,26 @@ async function tgApi(token, method, body) {
 }
 const tgNote = (c, text, extra) => tgApi(c.tgToken, 'sendMessage',
   Object.assign({ chat_id: c.tgChatId, text, disable_web_page_preview: true }, extra || {}));
+
+/* Fiverr flags messages that try to move contact or payment off the platform.
+   Mirror that here: any reply mentioning one of these gets a warning and a
+   confirm step, even when confirmations are switched off. */
+const OFFPLATFORM_RULES = [
+  { k: 'WhatsApp', re: /whats?\s*app|watsapp|\bwa\.me\b/i },
+  { k: 'Telegram', re: /\btelegram\b|\bt\.me\/[a-z0-9_]/i },
+  { k: 'Discord', re: /\bdiscord\b/i },
+  { k: 'Slack', re: /\bslack\b/i },
+  { k: 'Skype', re: /\bskype\b/i },
+  { k: 'Zoom / Google Meet', re: /\bzoom\b|\bgoogle\s+meet\b|\bmeet\.google\b/i },
+  { k: 'email', re: /\be-?mail\b|\bgmail\b|\boutlook\b|\byahoo\b|\bmail\s+me\b/i },
+  { k: 'social media', re: /\bfacebook\b|\binstagram\b|\binsta\b|\blinkedin\b|\btwitter\b|\bsnapchat\b/i },
+  { k: 'phone / SMS', re: /\bphone\s*(number|no\.?)\b|\bcall\s+me\b|\btext\s+me\b|\bmy\s+number\s+is\b|\+?\d[\d ().-]{9,}\d/ },
+  { k: 'payment', re: /\bpay(?:ment|ments|ing|ed|pal)?\b|\bmoney\b|\bcash\b|\bvenmo\b|\bcash\s*app\b|\bbank\s*(transfer|details|account)\b|\bcrypto\b|\bbitcoin\b|\busdt\b|\bbtc\b/i }
+];
+function offPlatformHits(text) {
+  const t = String(text || '');
+  return [...new Set(OFFPLATFORM_RULES.filter(r => r.re.test(t)).map(r => r.k))];
+}
 
 /* Turning the feature on: register this chat with the relay, then point the bot's webhook
  * at it. Idempotent, so every profile sharing the bot can run it. */
@@ -782,31 +1010,56 @@ async function replyTab(account) {
   } catch { return null; }
 }
 
+/* Errors the page can return while it is still settling (SPA route not drawn yet,
+   username not in the DOM yet, composer not rendered yet). These are retried; every
+   other error is a real answer and is passed straight back. A send that may have
+   happened is NEVER retried. */
+const REPLY_TRANSIENT = /did not open|did not respond|unknown account|could not find the message box|did not go into the box|more than one possible|still starting|no answer from the page/i;
+
+/* Talks to the Fiverr tab. After reloading the extension, already-open tabs have no
+   content script until they are refreshed — put it back instead of failing. */
+async function pageAsk(tabId, payload) {
+  try { return await chrome.tabs.sendMessage(tabId, payload); }
+  catch {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['fiverr-content.js'], world: 'ISOLATED' });
+      await sleepMs(400);
+      return await chrome.tabs.sendMessage(tabId, payload);
+    } catch { return null; }
+  }
+}
+
 /* Opens the buyer's conversation in this account's Fiverr tab and asks the page to type
- * (and, in live mode, send) the text. */
+ * (and, in live mode, send) the text. Transient page states are retried, so a slow SPA
+ * route or a late-rendered composer no longer reports a failure. */
 async function performReply(p, mode) {
   const tab = await replyTab(p.account);
   if (!tab) return { ok: false, error: 'No Fiverr tab is open for ' + p.account + ' in this browser.' };
   const needle = '/inbox/' + p.buyer.toLowerCase();
   if (!(tab.url || '').toLowerCase().includes(needle)) {
-    await chrome.tabs.update(tab.id, { url: 'https://www.fiverr.com/inbox/' + encodeURIComponent(p.buyer) });
-    const end = Date.now() + 30000;
-    while (Date.now() < end) {
-      await sleepMs(600);
-      const t = await chrome.tabs.get(tab.id).catch(() => null);
-      if (t && t.status === 'complete' && (t.url || '').toLowerCase().includes(needle)) break;
-    }
-    await sleepMs(2500);
-  }
-  for (let i = 0; i < 12; i++) {
     try {
-      const r = await chrome.tabs.sendMessage(tab.id,
-        { kind: 'fvn-do-reply', account: p.account, buyer: p.buyer, text: p.text, mode });
-      if (r) return r;
-    } catch (e) { /* page still starting */ }
-    await sleepMs(1000);
+      await chrome.tabs.update(tab.id, { url: 'https://www.fiverr.com/inbox/' + encodeURIComponent(p.buyer) });
+    } catch {
+      return { ok: false, error: 'Could not open the conversation in the Fiverr tab.' };
+    }
+    const end = Date.now() + 25000;
+    while (Date.now() < end) {
+      await sleepMs(300);
+      const t = await chrome.tabs.get(tab.id).catch(() => null);
+      if (t && /fiverr\.com\/inbox\//i.test(t.url || '')) break;
+    }
   }
-  return { ok: false, error: 'The Fiverr page did not respond.' };
+  let last = null;
+  for (let i = 0; i < 20; i++) {
+    const r = await pageAsk(tab.id,
+      { kind: 'fvn-do-reply', account: p.account, buyer: p.buyer, text: p.text, mode,
+        deleteText: p.editText || '' });
+    if (r && r.ok) return r;
+    if (r && r.error && !REPLY_TRANSIENT.test(r.error)) return r;
+    last = r || last;
+    await sleepMs(400 + i * 120);
+  }
+  return last || { ok: false, error: 'The Fiverr page did not respond.' };
 }
 
 async function runReply(id, c) {
@@ -814,9 +1067,10 @@ async function runReply(id, c) {
   const p = rc.replyPending[id];
   if (!p) return;
   const now = Date.now();
-  const done = text => p.prompt
-    ? tgApi(c.tgToken, 'editMessageText', { chat_id: c.tgChatId, message_id: p.prompt, text })
-    : tgNote(c, text);
+  const done = (text, extra) => p.prompt
+    ? tgApi(c.tgToken, 'editMessageText', Object.assign(
+        { chat_id: c.tgChatId, message_id: p.prompt, text }, extra || {}))
+    : tgNote(c, text, extra);
   const drop = async () => {
     const cur = (await chrome.storage.local.get({ replyPending: {} })).replyPending;
     delete cur[id];
@@ -830,15 +1084,36 @@ async function runReply(id, c) {
   }
 
   const mode = rc.replyMode === 'live' ? 'live' : 'test';
-  const r = await performReply(p, mode);
+  const started = Date.now();
+  let r;
+  try { r = await performReply(p, mode); }
+  catch (e) { r = { ok: false, error: 'The Fiverr page failed: ' + e }; }
 
   if (r.ok && r.sent) {
     recent.push(Date.now());
     const sent = (await chrome.storage.local.get({ replySent: {} })).replySent;
     sent[p.account] = recent;
     await chrome.storage.local.set({ replySent: sent });
-    await done('✅ Sent to ' + p.buyer + ' as ' + p.account + '.' +
-      (r.unconfirmed ? '\n(Fiverr did not show it back yet. Check the conversation to be sure.)' : ''));
+
+    const last = (await chrome.storage.local.get({ replyLast: {} })).replyLast;
+    last[p.account] = { buyer: p.buyer, text: p.text, at: Date.now() };
+    await chrome.storage.local.set({ replyLast: last });
+
+    // The header ("Fiverr · account", "From: buyer") is what routes the Edit and
+    // Delete buttons back to the right conversation on Fiverr.
+    await done([
+      'LYNCH DIGITANCE · ALERTS',
+      '✅ Fiverr · ' + p.account,
+      'From: ' + p.buyer,
+      '',
+      (p.editText ? '✏️ Edited: the old message was removed and the new one sent to '
+                  : 'Sent to ') + p.buyer + ' as ' + p.account + '.',
+      'Mistake? Use ✏️ Edit or 🗑 Delete below.',
+      '',
+      'https://www.fiverr.com/inbox/' + p.buyer
+    ].join('\n') +
+      (r.unconfirmed ? '\n(Fiverr did not show it back yet. Check the conversation to be sure.)' : ''),
+      SENT_KB);
   } else if (r.ok) {
     await done('📝 Typed into the message box for ' + p.buyer + ' on ' + p.account + ', but NOT sent: you are in test mode.\n' +
       'Switch to Live in the extension (Settings → Reply from Telegram) when you are happy with it.');
@@ -846,7 +1121,8 @@ async function runReply(id, c) {
     await done('❌ Could not send to ' + p.buyer + ' as ' + p.account + ':\n' + r.error);
   }
   await log({ ts: Date.now(), account: p.account, from: p.buyer, type: 'reply',
-              delivered: !!r.ok, reason: r.ok ? (r.sent ? 'sent' : 'test mode') : r.error });
+              delivered: !!r.ok, ms: Date.now() - started, reason: r.ok ? (r.sent ? 'sent' : 'test mode') : r.error });
+  bumpReplyBurst();                 // a follow-up is likely, keep polling fast
   return drop();
 }
 
@@ -854,11 +1130,28 @@ async function handleRelayItem(account, item, c, rc) {
   bumpReplyBurst();
   if (item.t === 'reply') {
     const ageMin = (Date.now() - item.at) / 60000;
-    const ask = rc.replyConfirm || ageMin > 5;          // a late reply ALWAYS asks first
+    const hits = offPlatformHits(item.text);
+    const ask = rc.replyConfirm || ageMin > 5 || hits.length > 0;   // a late or risky reply ALWAYS asks first
     const pending = rc.replyPending;
     const now = Date.now();
     for (const k of Object.keys(pending)) if (now - pending[k].at > 7 * 86400e3) delete pending[k];
-    pending[item.id] = { account, buyer: item.buyer, text: item.text, at: item.at };
+
+    /* Was this answer typed into an ✏️ Edit prompt? Then the old message has to
+       go before the new one lands. Matched by the prompt's message id. */
+    let editText = '';
+    if (item.rt) {
+      const { editWait = {} } = await chrome.storage.local.get('editWait');
+      const ew = editWait[item.rt];
+      if (ew && ew.account === account && ew.buyer === item.buyer) {
+        editText = ew.oldText;
+        delete editWait[item.rt];
+        await chrome.storage.local.set({ editWait });
+      }
+    }
+
+    pending[item.id] = Object.assign(
+      { account, buyer: item.buyer, text: item.text, at: item.at },
+      editText ? { editText } : {});
     await chrome.storage.local.set({ replyPending: pending });
 
     if (!ask) return runReply(item.id, c);
@@ -866,27 +1159,101 @@ async function handleRelayItem(account, item, c, rc) {
     const age = ageMin > 5
       ? '\n(You wrote this ' + (ageMin < 120 ? Math.round(ageMin) + ' min' : Math.round(ageMin / 60) + ' h') + ' ago.)' : '';
     const test = rc.replyMode === 'live' ? '' : '\nTEST MODE: it will be typed in, not sent.';
+    const warn = hits.length
+      ? '⚠️ Off-platform warning\nFiverr warns against moving contact or payment off Fiverr. This reply mentions: ' +
+        hits.join(', ') + '. Sending it may put your account at risk.\n\n'
+      : '';
+    const buttons = hits.length
+      ? [[{ text: '⚠️ Send anyway', callback_data: 'fvr:' + item.id + ':y' }],
+         [{ text: '✏️ Edit', callback_data: 'fve:' + item.id },
+          { text: '✖ Cancel', callback_data: 'fvr:' + item.id + ':n' }]]
+      : [[{ text: '✅ Send', callback_data: 'fvr:' + item.id + ':y' },
+          { text: '✖ Cancel', callback_data: 'fvr:' + item.id + ':n' }]];
     const m = await tgApi(c.tgToken, 'sendMessage', {
       chat_id: c.tgChatId, reply_to_message_id: item.msgId, allow_sending_without_reply: true,
-      text: '↩️ Send this reply?\nAs: ' + account + '\nTo: ' + item.buyer + test + age + '\n\n“' + item.text + '”',
-      reply_markup: { inline_keyboard: [[
-        { text: '✅ Send', callback_data: 'fvr:' + item.id + ':y' },
-        { text: '✖ Cancel', callback_data: 'fvr:' + item.id + ':n' }]] }
+      text: warn + (editText ? '✏️ Replace the old message?\nAs: ' : '↩️ Send this reply?\nAs: ') + account +
+        '\nTo: ' + item.buyer + test + age + '\n\n“' + item.text + '”',
+      reply_markup: { inline_keyboard: buttons }
     });
-    if (m.ok) {
-      pending[item.id].prompt = m.result.message_id;
-      await chrome.storage.local.set({ replyPending: pending });
-    }
+    if (!m.ok) throw new Error('Telegram: ' + (m.description || 'could not send the confirmation'));
+    pending[item.id].prompt = m.result.message_id;
+    await chrome.storage.local.set({ replyPending: pending });
     return;
   }
 
   if (item.t === 'prompt') {
     tgApi(c.tgToken, 'answerCallbackQuery', { callback_query_id: item.cb });
+    bumpReplyBurst();                 // the answer is being typed right now — poll fast
     // The prompt looks like one of our alerts, so the answer you type routes to the right account and buyer.
-    return tgNote(c, ['LYNCH DIGITANCE · ALERTS', '💬 Fiverr · ' + account, 'From: ' + item.buyer, '',
+    const m = await tgNote(c, ['LYNCH DIGITANCE · ALERTS', '💬 Fiverr · ' + account, 'From: ' + item.buyer, '',
       '✍️ Type your reply to ' + item.buyer + ' below. It will be sent from ' + account + '.', '',
       'https://www.fiverr.com/inbox/' + item.buyer].join('\n'),
       { reply_markup: { force_reply: true, input_field_placeholder: 'Reply to ' + item.buyer } });
+    if (!m.ok) throw new Error('Telegram: ' + (m.description || 'could not send the reply prompt'));
+    return;
+  }
+
+  if (item.t === 'edit') {
+    tgApi(c.tgToken, 'answerCallbackQuery', { callback_query_id: item.cb });
+    bumpReplyBurst();
+    const p = rc.replyPending[item.cmd];
+    if (!p) return tgNote(c, 'This reply has expired — swipe-reply to the alert again.');
+    const cur = (await chrome.storage.local.get({ replyPending: {} })).replyPending;
+    delete cur[item.cmd];                       // the old, flagged text can no longer be confirmed
+    await chrome.storage.local.set({ replyPending: cur });
+    await tgApi(c.tgToken, 'editMessageText', { chat_id: c.tgChatId, message_id: item.msgId, text: '✏️ Cancelled. Type the new reply below.' });
+    return tgNote(c, ['LYNCH DIGITANCE · ALERTS', '💬 Fiverr · ' + account, 'From: ' + p.buyer, '',
+      '✍️ Type the new reply to ' + p.buyer + ' below. It will be checked and confirmed again.', '',
+      'https://www.fiverr.com/inbox/' + p.buyer].join('\n'),
+      { reply_markup: { force_reply: true, input_field_placeholder: 'Reply to ' + p.buyer } });
+  }
+
+  if (item.t === 'deleteLast' || item.t === 'editLast') {
+    tgApi(c.tgToken, 'answerCallbackQuery', { callback_query_id: item.cb });
+    bumpReplyBurst();
+    const say = text => tgApi(c.tgToken, 'editMessageText', { chat_id: c.tgChatId, message_id: item.msgId, text });
+    const buyer = item.buyer || '';
+    if (rc.replyMode !== 'live') return say('Nothing to do in test mode — switch Reply to Live first.');
+    const tab = await replyTab(account);
+    if (!tab) return say('No Fiverr tab is open for ' + account + ' in this browser.');
+    const store = await chrome.storage.local.get(['replyLast', 'editWait']);
+    const last = (store.replyLast || {})[account];
+    if (!last || last.buyer !== buyer) {
+      return say('That message is not the last one I sent to ' + (buyer || 'this buyer') +
+        ', so I will not touch it. Edit or delete it in the Fiverr conversation instead.');
+    }
+
+    if (item.t === 'deleteLast') {
+      const r = await pageAsk(tab.id, { kind: 'fvn-delete-last', account, buyer, text: last.text });
+      if (!r || !r.ok) {
+        return say('❌ Could not delete it on Fiverr' + (r?.error ? ': ' + r.error : '.') +
+          '\nDelete it in the conversation instead.');
+      }
+      const replyLast = store.replyLast || {};
+      delete replyLast[account];
+      await chrome.storage.local.set({ replyLast });
+      await log({ ts: Date.now(), account, from: buyer, type: 'reply', delivered: true, reason: 'deleted' });
+      return say('🗑 Deleted the message to ' + buyer + ' on ' + account + '.');
+    }
+
+    /* Edit: the old message is only removed once the corrected one is ready to
+       send, so a correction that is never typed costs nothing. */
+    const m = await tgNote(c, [
+      'LYNCH DIGITANCE · ALERTS',
+      '✏️ Fiverr · ' + account,
+      'From: ' + buyer,
+      '',
+      '✏️ Type the corrected message to ' + buyer + ' below.',
+      'The old message is removed only after the new one is sent.',
+      '',
+      'https://www.fiverr.com/inbox/' + buyer
+    ].join('\n'), { reply_markup: { force_reply: true, input_field_placeholder: 'Corrected message' } });
+    if (!m.ok) return say('Telegram: ' + (m.description || 'could not send the edit prompt'));
+    const editWait = store.editWait || {};
+    for (const k of Object.keys(editWait)) if (Date.now() - editWait[k].at > 3600e3) delete editWait[k];
+    editWait[m.result.message_id] = { account, buyer, oldText: last.text, at: Date.now() };
+    await chrome.storage.local.set({ editWait });
+    return say('✏️ Type the corrected message in the new prompt. I will delete the old one once the new one is sent.');
   }
 
   if (item.t === 'confirm') {
@@ -912,14 +1279,35 @@ async function handleRelayItem(account, item, c, rc) {
 async function replyPollOnce() {
   const rc = await replyCfg();
   if (!rc.replyEnabled) return setReplyState('off');
-  const { acctToken, fvnAccounts = {} } = await chrome.storage.local.get(['acctToken', 'fvnAccounts']);
+  /* A retired build (3-day gate) stops replying too — otherwise the lock screen
+     would still let messages go out from a build we can no longer support. */
+  const { fvnMaint = null } = await chrome.storage.local.get('fvnMaint');
+  if (fvnMaint && fvnMaint.on && fvnMaint.kind === 'update' && fvnMaint.block) return setReplyState('update-required');
+  const { acctToken, fvnAccounts = {}, fvnTabs = {}, replyTries = {} } =
+    await chrome.storage.local.get(['acctToken', 'fvnAccounts', 'fvnTabs', 'replyTries']);
   if (!acctToken) return setReplyState('signed-out');
   const c = await cfg();
   if (c.channel !== 'telegram' || !c.tgToken || !c.tgChatId) return setReplyState('no-telegram');
 
+  const now = Date.now();
+  /* A fresh ping is the best signal, but a sleeping tab stops pinging. An open Fiverr
+     tab is enough: the page is woken and checked when the reply actually runs. */
   const mine = Object.entries(fvnAccounts)
-    .filter(([u, t]) => isRealUser(u) && Date.now() - t < 15 * 60 * 1000).map(([u]) => u);
+    .filter(([u, t]) => isRealUser(u) && (now - t < 15 * 60e3 || fvnTabs[u]))
+    .map(([u]) => u);
   if (!mine.length) return setReplyState('no-fiverr-tab');
+
+  /* The bot's webhook can drift (route recreated, bot re-pointed). Re-check every 6 h
+     and repair it silently — otherwise the Reply button does nothing while polls look
+     healthy. */
+  const { replyWebhookAt = 0 } = await chrome.storage.local.get('replyWebhookAt');
+  if (now - replyWebhookAt > 6 * 3600e3) {
+    const s = await replySetup().catch(e => ({ ok: false, error: String(e) }));
+    /* Success: check again in 6 h. Failure: try again in 10 min, not 6 h. */
+    await chrome.storage.local.set({ replyWebhookAt: s.ok ? now : now - 6 * 3600e3 + 10 * 60e3 });
+    if (!s.ok) await log({ ts: now, account: mine[0], from: '', type: 'reply', delivered: false, reason: 'webhook repair: ' + s.error });
+  }
+
   let bad = '';
   for (const account of mine) {
     const ack = acksFor[account] || [];
@@ -927,53 +1315,72 @@ async function replyPollOnce() {
       (ack.length ? '&ack=' + ack.join(',') : ''), 'GET');
     if (!r.ok) { bad = (r.data && r.data.error) || ('http ' + r.status); continue; }
     acksFor[account] = [];
-    for (const item of (r.data.items || [])) {
-      acksFor[account].push(item.id);
-      const st = await chrome.storage.local.get({ replySeen: [] });
-      if (st.replySeen.includes(item.id)) continue;                    // already handled
-      st.replySeen.push(item.id);
-      await chrome.storage.local.set({ replySeen: st.replySeen.slice(-300) });
-      try { await handleRelayItem(account, item, c, await replyCfg()); }
-      catch (e) {
-        await log({ ts: Date.now(), account, from: item.buyer || '', type: 'reply', delivered: false, reason: 'reply error: ' + e });
-        await tgNote(c, '⚠️ Something went wrong handling your reply for ' + account + ':\n' + e);
+    const items = r.data.items || [];
+    if (!items.length) continue;
+
+    const st = await chrome.storage.local.get({ replySeen: [] });
+    const finish = [];                 // ids to acknowledge on the next poll
+    for (const item of items) {
+      if (st.replySeen.includes(item.id)) { finish.push(item.id); continue; }   // handled before
+      const tries = replyTries[item.id] || 0;
+      if (tries >= 3) {
+        finish.push(item.id);
+        delete replyTries[item.id];
+        await log({ ts: Date.now(), account, from: item.buyer || '', type: 'reply',
+                    delivered: false, reason: 'gave up on ' + item.t + ' after ' + tries + ' attempts' });
+        continue;
+      }
+      /* A confirm press triggers the send, so it must run at most once. Mark it handled
+         before starting; the page side never retries a send either. */
+      const onceOnly = item.t === 'confirm';
+      if (onceOnly) { st.replySeen.push(item.id); finish.push(item.id); }
+      try {
+        await handleRelayItem(account, item, c, await replyCfg());
+        if (!onceOnly) { st.replySeen.push(item.id); finish.push(item.id); }
+        delete replyTries[item.id];
+      } catch (e) {
+        replyTries[item.id] = tries + 1;
+        await log({ ts: Date.now(), account, from: item.buyer || '', type: 'reply',
+                    delivered: false, reason: 'reply error (' + (tries + 1) + '/3): ' + e });
       }
     }
+    if (Object.keys(replyTries).length > 200) for (const k of Object.keys(replyTries)) delete replyTries[k];
+    await chrome.storage.local.set({ replySeen: st.replySeen.slice(-300), replyTries });
+    acksFor[account] = finish;
   }
   await setReplyState(bad ? 'error' : 'ok', { accounts: mine, error: bad });
 }
 
-/* An alarm can only fire every 30 seconds, so each one checks three times, 10 s apart. */
-/* Replies come right after an alert, so: check every 10 s for 3 minutes after any alert or reply
- * activity, and only once a minute the rest of the time. (Saves the server almost all of its reads.) */
-const bumpReplyBurst = () => chrome.storage.local.set({ replyBurstUntil: Date.now() + 3 * 60e3 });
+/* Chrome fires an alarm at most every 30 s. Replying usually happens right after an
+ * alert, so for 15 minutes after any alert/prompt/reply activity the alarm checks
+ * roughly every 6 s (four polls per wake-up) instead of once per 30 s. That is the
+ * difference between a Reply button that answers in seconds and one that seems dead. */
+const REPLY_BURST_MS = 15 * 60e3;
+const bumpReplyBurst = () => chrome.storage.local.set({ replyBurstUntil: Date.now() + REPLY_BURST_MS });
 async function replyTick() {
   if (replyBusy) return;
   replyBusy = true;
-  replyTickN++;
   try {
     const { replyBurstUntil = 0 } = await chrome.storage.local.get('replyBurstUntil');
-    const fast = Date.now() < replyBurstUntil;
-    if (!fast && replyTickN % 2) return;
-    const polls = fast ? 3 : 1;
+    const polls = Date.now() < replyBurstUntil ? 4 : 1;
     for (let i = 0; i < polls; i++) {
       await replyPollOnce();
-      if (i < polls - 1) await sleepMs(10000);
+      if (i < polls - 1) await sleepMs(6000);
     }
   } catch (e) { /* try again next alarm */ } finally { replyBusy = false; }
 }
-chrome.alarms.create('fvn-reply', { periodInMinutes: 0.5 });
+ensureAlarm('fvn-reply', { periodInMinutes: 0.5 });
 
 /* "Test the message box" button: asks the open conversation page what it can find. */
 async function replyComposerTest() {
   const tabs = await chrome.tabs.query({ url: 'https://*.fiverr.com/inbox/*' });
   if (!tabs.length) return { ok: false, error: 'Open a conversation in Fiverr first (any buyer), then try again.' };
-  try { return (await chrome.tabs.sendMessage(tabs[0].id, { kind: 'fvn-composer-test' })) || { ok: false, error: 'No answer from the page.' }; }
+  try { return (await pageAsk(tabs[0].id, { kind: 'fvn-composer-test' })) || { ok: false, error: 'No answer from the page.' }; }
   catch { return { ok: false, error: 'The page did not answer. Refresh the Fiverr tab (F5) and try again.' }; }
 }
 
-chrome.alarms.create('fvn-heal', { periodInMinutes: 30 });
-chrome.alarms.create('fvn-drain', { periodInMinutes: 1 });
+ensureAlarm('fvn-heal', { periodInMinutes: 30 });
+ensureAlarm('fvn-drain', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(a => {
   if (a.name === 'fvn-drain') drain();
   if (a.name === 'fvn-heal') injectExistingTabs();
@@ -1056,9 +1463,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       /* Guard the heartbeat store. A placeholder name written in here becomes a
          phantom account that the watchdog reports offline forever. */
       if (!isRealUser(msg.account)) return reply({ ok: false, reason: 'no-username-yet' });
-      const st = await chrome.storage.local.get(['fvnAccounts', 'fvnTabs', 'fvnWatchdog', 'fvnReturn', 'fvnUnread']);
+      // fvnUnread is the badge count of alerts delivered here; fvnUnreadNow is Fiverr's own unread
+      // count from the tab title. They must not share a key: a minute later a tab title of "0"
+      // would wipe the badge before the popup was ever opened.
+      const st = await chrome.storage.local.get(['fvnAccounts', 'fvnTabs', 'fvnWatchdog', 'fvnReturn', 'fvnUnreadNow']);
       const fvnAccounts = st.fvnAccounts || {}, fvnTabs = st.fvnTabs || {}, fvnWatchdog = st.fvnWatchdog || {};
-      const fvnReturn = st.fvnReturn || {}, fvnUnread = st.fvnUnread || {};
+      const fvnReturn = st.fvnReturn || {}, fvnUnreadNow = st.fvnUnreadNow || {};
       const now = Date.now(), prev = fvnAccounts[msg.account] || 0;
       /* Coming back after a long gap with the watchdog never having noticed (browser was closed):
          remember it, and say what is waiting once the page has settled. */
@@ -1066,22 +1476,23 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         fvnReturn[msg.account] = { since: prev, at: now };
       }
       fvnAccounts[msg.account] = now;
-      fvnUnread[msg.account] = typeof msg.unread === 'number' ? msg.unread : 0;
+      fvnUnreadNow[msg.account] = typeof msg.unread === 'number' ? msg.unread : 0;
       if (sender && sender.tab) fvnTabs[msg.account] = sender.tab.id;   // which tab watches which account
       const ret = fvnReturn[msg.account];
       if (ret && now - ret.at >= 45000) {                               // title count has had time to load
         delete fvnReturn[msg.account];
-        queue.push({ text: backOnlineText(msg.account, now - ret.since, fvnUnread[msg.account], false),
+        queue.push({ text: backOnlineText(msg.account, now - ret.since, fvnUnreadNow[msg.account], false),
                      account: msg.account, from: 'Watchdog', type: 'alert', noBadge: true });
         drain();
       }
-      await chrome.storage.local.set({ fvnAccounts, fvnTabs, fvnReturn, fvnUnread });
+      await chrome.storage.local.set({ fvnAccounts, fvnTabs, fvnReturn, fvnUnreadNow });
       return reply({ ok: true });
     }
 
     if (msg.kind === 'fvn-review-prompt') return reply(await LynchReview.prompt());
     if (msg.kind === 'fvn-review-list') return reply(await LynchReview.list());
-    if (msg.kind === 'fvn-review-submit') return reply(await LynchReview.submit(msg.rating, msg.text));
+    if (msg.kind === 'fvn-review-submit') return reply(await LynchReview.submit(msg.rating, msg.text, msg.name));
+    if (msg.kind === 'fvn-profile') return reply(await LynchReview.profile(msg.name));
     if (msg.kind === 'fvn-review-later') return reply(await LynchReview.later());
     if (msg.kind === 'fvn-review-never') return reply(await LynchReview.never());
     if (msg.kind === 'fvn-note-seen') { const nr = await LynchReview.noteSeen(); await refreshBadge(); return reply(nr); }
@@ -1105,6 +1516,34 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (c.fvnMaint && c.fvnMaint.on && c.fvnMaint.kind === 'update' && c.fvnMaint.block) return reply({ ok: false, reason: 'update-required' });
 
       const e = msg.event;
+      // Reply needs a Lynch Alerts account: without one there is no relay route to deliver
+      // Telegram's answer, so don't put a dead Reply button on alerts.
+      const { acctToken } = await chrome.storage.local.get('acctToken');
+
+      /* A buyer came online: one short alert per buyer per 30 minutes, never badged
+         (it is not a message waiting on you). */
+      if (e.type === 'online') {
+        if (c.onlineAlerts === false) return reply({ ok: false, reason: 'online-alerts-off' });
+        const buyer = e.fromUser || e.from;
+        if (!buyer) return reply({ ok: false, reason: 'no-buyer' });
+        const key = e.account + '|' + buyer;
+        const now = Date.now();
+        const { fvnPresence = {} } = await chrome.storage.local.get('fvnPresence');
+        if (fvnPresence[key] && now - fvnPresence[key] < 30 * 60e3) {
+          return reply({ ok: false, reason: 'online-cooldown' });
+        }
+        fvnPresence[key] = now;
+        for (const k in fvnPresence) if (now - fvnPresence[k] > 30 * 60e3) delete fvnPresence[k];
+        await chrome.storage.local.set({ fvnPresence });
+        const rcx = await replyCfg();
+        const canReply = rcx.replyEnabled && !!acctToken;
+        if (canReply) bumpReplyBurst();
+        queue.push({ text: formatOnline(e, c), account: e.account, from: buyer, type: 'online', noBadge: true,
+                     kb: canReply ? REPLY_BTN : undefined });
+        drain();
+        return reply({ ok: true, queued: queue.length });
+      }
+
       const fp = e.fingerprint || (e.account + '|' + e.from + e.text).slice(0, 180);
       if (!e.noDedupe && await isDupe(fp)) return reply({ ok: false, reason: 'dupe' });
 
@@ -1121,9 +1560,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
 
       const rcx = await replyCfg();
-      const kb = (rcx.replyEnabled && e.type === 'message' && e.from && !c.privacyMode) ? REPLY_BTN : undefined;
+      const kb = (rcx.replyEnabled && acctToken && e.type === 'message' && e.from && !c.privacyMode) ? REPLY_BTN : undefined;
       if (kb) bumpReplyBurst();
-      queue.push({ text: format(e, c), account: e.account, from: e.from, type: e.type, kb });
+      queue.push({ text: format(e, c), account: e.account, from: e.from, type: e.type, kb,
+                   attachments: c.privacyMode ? undefined : (Array.isArray(e.attachments) ? e.attachments : undefined) });
       drain();
       return reply({ ok: true, queued: queue.length });
     }
@@ -1437,6 +1877,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 
     if (msg.kind === 'fvn-reply-setup') return reply(await replySetup());
     if (msg.kind === 'fvn-reply-composer-test') return reply(await replyComposerTest());
+    /* The popup just opened: check for a new notice now instead of waiting for the 15-min alarm,
+       so a freshly published banner shows up on the next open. Cheap GET, deduped by notice id. */
+    if (msg.kind === 'fvn-announce-check') { await fvnAnnounceAndPing(); return reply({ ok: true }); }
 
     if (msg.kind === 'fvn-purge') {
       const removed = await purgePhantomAccounts();

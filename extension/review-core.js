@@ -26,7 +26,9 @@ const DAY = 86400000;
 const FIRST_ASK_AFTER = 3 * DAY;
 const SNOOZE_LATER = 7 * DAY;
 const SNOOZE_SHOWN = DAY;
-export const SINCE = '1.15.2';          // reviews arrived in this version
+/* Updating from any build older than this shows the "what's new" note once.
+   Keep it at the version being shipped: 1.15.2 installs must see the 1.16.0 note. */
+export const SINCE = '1.16.0';
 const TEXT_MAX = 500;
 const TIMEOUT_MS = 12000;
 const API = 'https://alerts.lynchdigitancestudios.workers.dev';
@@ -146,7 +148,7 @@ async function never() {
   return { ok: true };
 }
 
-async function submit(rating, text) {
+async function submit(rating, text, name) {
   rating = Number(rating);
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) return { ok: false, error: 'Choose 1 to 5 stars.' };
   text = typeof text === 'string' ? text.trim() : '';
@@ -155,6 +157,7 @@ async function submit(rating, text) {
 
   const tk = await token();
   const body = { rating, text, install: await installId(), v: chrome.runtime.getManifest().version };
+  if (typeof name === 'string' && name.trim()) body.name = name.trim().slice(0, 24);
   let r = await req('/reviews', { method: 'POST', token: tk, body });
   if (r.status === 401 && tk) {                            // the saved login expired: send it without an account
     await chrome.storage.local.remove('acctToken');
@@ -167,6 +170,32 @@ async function submit(rating, text) {
   st.mine = { rating, text, name: r.data && r.data.name ? r.data.name : '' };
   await put(st);
   return { ok: true, name: st.mine.name, created: !!(r.data && r.data.created) };
+}
+
+/* The name shown on reviews. Reading returns the saved profile name; passing a
+   name saves it there, and the server renames every review this account wrote. */
+async function profile(name) {
+  const tk = await token();
+  if (!tk) {
+    if (typeof name === 'string' && name.trim()) {
+      await chrome.storage.local.set({ fvnReviewName: name.trim().slice(0, 24) });
+      return { ok: true, name: name.trim().slice(0, 24), local: true };
+    }
+    const { fvnReviewName = '' } = await chrome.storage.local.get('fvnReviewName');
+    return { ok: true, name: fvnReviewName, local: true };
+  }
+  if (typeof name !== 'string') {
+    const r = await req('/account/profile', { token: tk });
+    if (!r.ok) return { ok: false, error: r.error };
+    const n = (r.data && r.data.displayName) || '';
+    if (n) await chrome.storage.local.set({ fvnReviewName: n });
+    return { ok: true, name: n };
+  }
+  const r = await req('/account/profile', { method: 'POST', token: tk, body: { name } });
+  if (!r.ok) return { ok: false, error: r.error };
+  const saved = (r.data && r.data.name) || '';
+  await chrome.storage.local.set({ fvnReviewName: saved });
+  return { ok: true, name: saved };
 }
 
 /* The public reviews plus this install's own (the Reviews tab). */
@@ -210,5 +239,6 @@ export const LynchReview = {
   later: safe(later, FAIL),
   never: safe(never, FAIL),
   submit: safe(submit, FAIL),
+  profile: safe(profile, FAIL),
   list: safe(list, { ok: false, error: 'Could not load the reviews.' })
 };

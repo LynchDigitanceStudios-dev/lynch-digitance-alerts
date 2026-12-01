@@ -10,10 +10,10 @@
   var send = function (m) { return chrome.runtime.sendMessage(m); };
   var LABELS = ['', 'Poor', 'Could be better', 'Okay', 'Good', 'Excellent'];
   var NOTE = [
-    'Reply to buyers from Telegram: tap ↩️ Reply under any alert, type, and confirm. Optional, one switch in Settings.',
-    'A "Back online" message tells you how many unread messages are waiting after your browser was closed.',
-    'Long messages arrive in full, and Settings is much simpler (more under the new Advanced button).',
-    'A Reviews tab, so you can tell us how it is working for you.'
+    'Files buyers send — images, PDFs, video — now arrive in Telegram together with the message alert.',
+    'A 🟢 ping when a buyer in your inbox comes online, with their name.',
+    'A warning before you send a reply that mentions WhatsApp, email, payment or money — with Send anyway and Edit.',
+    'Reply from Telegram is faster and more reliable, and it is on by default (one switch in Settings).'
   ];
 
   function el(tag, cls, text) {
@@ -113,14 +113,21 @@
     $('rvSub').textContent = mine ? 'You can change it any time.' : 'Your review helps other people decide, and helps us make it better.';
     $('rvText').value = mine && mine.text ? mine.text : '';
     $('rvLen').textContent = $('rvText').value.length;
+    var stored = '';
+    try { stored = (await chrome.storage.local.get('fvnReviewName')).fvnReviewName || ''; } catch (e) { /* ignore */ }
+    var profName = '';
+    if (signedIn) {
+      try { var p = await send({ kind: 'fvn-profile' }); if (p && p.ok) profName = p.name || ''; } catch (e) { /* ignore */ }
+    }
+    $('rvName').value = profName || stored || '';
     $('rvFine').textContent = signedIn
-      ? 'Shown publicly in the extension and on our website, with a short name made from your account email. Nothing else is shared.'
-      : 'Shown publicly in the extension and on our website as "Alerts user", because you are not signed in. Sign in first and it uses a short name made from your account email. Nothing else is shared.';
+      ? 'Shown publicly in the extension and on our website under the name above — never your email. Changing it also renames reviews you already sent.'
+      : 'Shown publicly in the extension and on our website under the name above, or as "Alerts user" if you leave it blank. No email is ever shown.';
     busy = false;
     showErr('');
     $('rvSubmit').textContent = mine ? 'Save changes' : 'Send review';
     setRating(mine ? mine.rating : 0);
-    $('rvLinks').hidden = !prompting;
+    $('rvLinks').hidden = !prompting || !withForm;   // note-only: the Got it button, not review choices
     $('rvCancelRow').hidden = prompting;
     $('rvForm').hidden = false;
     $('rvThanks').hidden = true;
@@ -144,7 +151,9 @@
     $('rvSubmit').textContent = 'Sending…';
     showErr('');
     var r = null;
-    try { r = await send({ kind: 'fvn-review-submit', rating: rating, text: $('rvText').value }); } catch (e) { /* no answer */ }
+    var nm = $('rvName').value.trim().slice(0, 24);
+    try { if (nm) await send({ kind: 'fvn-profile', name: nm }); } catch (e) { /* the review still carries it */ }
+    try { r = await send({ kind: 'fvn-review-submit', rating: rating, text: $('rvText').value, name: nm }); } catch (e) { /* no answer */ }
     busy = false;
     if (!r || !r.ok) {
       showErr((r && r.error) || 'Could not send your review. Try again.');
@@ -195,6 +204,12 @@
     if (tag) { who.appendChild(document.createTextNode(' ')); who.appendChild(el('span', 'rvtag', tag)); }
     box.appendChild(who);
     if (r.text) box.appendChild(el('p', 'rvitem__text', r.text));
+    if (r.reply) {
+      var rp = el('div', 'rvreply');
+      rp.appendChild(el('div', 'rvreply__who', 'Reply from Lynch Digitance Studios'));
+      rp.appendChild(el('p', 'rvreply__text', r.reply));
+      box.appendChild(rp);
+    }
     return box;
   }
 
@@ -223,7 +238,7 @@
 
     // this install's own review comes first and is marked, even if the owner has hidden it from everyone else
     if (lastMine) {
-      var mineBox = item({ rating: lastMine.rating, name: lastMine.name, text: lastMine.text }, 'your review');
+      var mineBox = item({ rating: lastMine.rating, name: lastMine.name, text: lastMine.text, reply: lastMine.reply }, 'your review');
       mineBox.classList.add('rvitem--mine');
       list.appendChild(mineBox);
     }

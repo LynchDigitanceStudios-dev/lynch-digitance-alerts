@@ -1,5 +1,7 @@
 {
-  "version": "1.15.2",
-  "notes": "New: a Reviews tab (1 to 5 stars and a short note) and a short \"what's new\" note the first time you open the extension after updating. Older versions now show a clear \"update required\" screen. Lighter on the server. Includes everything from 1.15.1: reply from Telegram, the back-online summary, long messages in full, simpler Settings and the Advanced page.",
-  "url": "https://alerts.lynchdigitancestudios.workers.dev/lynch-digitance-alerts.zip"
+  "version": "1.16.0",
+  "notes": "Files buyers send now land in Telegram as real files, and you get a ping the moment a buyer comes online. Reply from Telegram with Edit and Delete buttons on every sent message. The popup is redesigned, the inbox tab stays open and pinned so online pings work from a cold start, and every switch on the Settings page now actually applies. Download, unzip over your extension folder, restart Chrome.",
+  "url": "https://alerts.lynchdigitancestudios.workers.dev/lynch-digitance-alerts.zip",
+  "releasedAt": 1796147296249,
+  "gateDays": 3
 }

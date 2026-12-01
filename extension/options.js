@@ -1,7 +1,9 @@
-/* Tabs: Home / Settings / Help — one screen at a time instead of everything stacked. */
+/* Tabs: Home / Settings / Reviews / Help — one screen at a time instead of everything stacked. */
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
   document.querySelectorAll('.pane').forEach(p => p.hidden = p.dataset.pane !== t.dataset.tab);
+  const pt = document.getElementById('pageTitle');
+  if (pt) pt.textContent = t.textContent;
 });
 const DEFAULTS = {
   enabled: true, channel: 'telegram', waNumber: '', apiKey: '',
@@ -10,6 +12,11 @@ const DEFAULTS = {
   watchdog: true, watchdogMins: 20, heartbeatHours: 8, shareInstall: true,
   privacyMode: false, debugMode: false, desktopNotif: true, quietUntil: 0, maxLen: 500
 };
+
+/* Fiverr-controlled text (buyer names, payload reasons) reaches a few innerHTML
+   blocks below — escape it rather than trust it. */
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /* Rows are rebuilt only when the set of known accounts actually changes —
    otherwise the 5s refresh would clear whatever you're mid-way through typing. */
@@ -52,6 +59,17 @@ function showChannel() {
 }
 channel.onchange = showChannel;
 
+/* Home hero: the big switch is the same "enabled" setting as everywhere else. */
+const hero = document.getElementById('hero');
+const heroTitle = document.getElementById('heroTitle');
+const heroState = document.getElementById('heroState');
+function paintHero() {
+  const on = document.getElementById('enabled').checked;
+  if (heroTitle) heroTitle.textContent = on ? 'Alerts are on' : 'Alerts are paused';
+  if (heroState) heroState.textContent = on ? 'Live' : 'Paused';
+  if (hero) hero.classList.toggle('off', !on);
+}
+
 /* Fields are populated once, on open. The 5s refresh below only updates the
    status + log — it must never rewrite inputs, or it wipes what you're typing. */
 let fieldsLoaded = false;
@@ -77,6 +95,7 @@ async function load() {
     watchdogMins.value = c.watchdogMins;
     heartbeatHours.value = c.heartbeatHours;
     showChannel();
+    paintHero();
   }
 
   const { fvnAccounts = {}, fvnLog = [], fvnDebug = [] } =
@@ -86,41 +105,99 @@ async function load() {
     .filter(([, t]) => Date.now() - t < 5 * 60 * 1000)
     .map(([a]) => a);
   accounts.textContent = live.length
-    ? live.map(a => c.accountLabels[a] ? `${c.accountLabels[a]} (${a})` : a).join(', ')
-    : 'no Fiverr tab detected';
+    ? 'Watching ' + live.map(a => c.accountLabels[a] ? `${c.accountLabels[a]} (${a})` : a).join(', ')
+    : 'No Fiverr tab open yet';
 
   renderLabels(Object.keys(fvnAccounts), c.accountLabels || {});
 
   log.innerHTML = fvnLog.slice(0, 25).map(e =>
     `<div><span class="${e.delivered ? 'ok' : 'bad'}">${e.delivered ? '✓' : '✗'}</span> ` +
-    `${new Date(e.ts).toLocaleTimeString()} · ${e.account} · ${e.from}` +
-    `${e.reason ? ' <i>(' + e.reason + ')</i>' : ''}</div>`
-  ).join('') || '<i>no events yet</i>';
+    `${new Date(e.ts).toLocaleTimeString()} · ${esc(e.account)} · ${esc(e.from)}` +
+    `${e.type === 'online' ? ' · came online' : ''}` +
+    `${e.reason ? ' <i>(' + esc(e.reason) + ')</i>' : ''}</div>`
+  ).join('') || '<i>Nothing yet — send a test alert.</i>';
 }
 
 /* Tokens get pasted with stray spaces, newlines, or the placeholder word
    "from" in front of them. Strip that before storing. */
 const clean = v => v.replace(/\s+/g, ' ').replace(/^from\s+/i, '').trim();
 
-save.onclick = async () => {
-  tgToken.value = clean(tgToken.value);
-  tgChatId.value = clean(tgChatId.value);
-  await chrome.storage.local.set({
+/* ------------------------------------------------------------ auto-save
+   There is no Save button: every change is stored the moment it is made. A
+   signed-in user's change also goes up to their account, and the pill at the
+   top right says "Synced and saved" only when that actually happened. */
+const SYNC_KEYS = ['enabled', 'channel', 'waNumber', 'apiKey', 'tgToken', 'tgChatId', 'webhookUrl',
+  'privacyMode', 'desktopNotif', 'maxLen', 'maxNotifAgeMins',
+  'watchdog', 'watchdogMins', 'heartbeatHours'];
+const toastEl = document.getElementById('saveToast');
+let toastTimer = 0, saveTimer = 0;
+
+function toast(text, synced) {
+  if (!toastEl) return;
+  toastEl.textContent = text;
+  toastEl.classList.toggle('sync', !!synced);
+  toastEl.hidden = false;
+  requestAnimationFrame(() => toastEl.classList.add('on'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.classList.remove('on');
+    setTimeout(() => { if (!toastEl.classList.contains('on')) toastEl.hidden = true; }, 220);
+  }, synced ? 2400 : 1300);
+}
+
+const clampNum = (el, min, max, fallback) =>
+  Math.max(min, Math.min(max, +el.value || fallback));
+
+function settingsPayload() {
+  return {
     channel: channel.value,
     waNumber: waNumber.value.replace(/[^0-9]/g, ''),
     apiKey: apiKey.value.trim(),
     tgToken: clean(tgToken.value),
     tgChatId: clean(tgChatId.value).replace(/[^0-9-]/g, ''),
     webhookUrl: webhookUrl.value.trim(),
-    shareInstall: true,
-    maxLen: Math.max(100, Math.min(2000, +maxLen.value || 500)),
-    maxNotifAgeMins: Math.max(5, Math.min(1440, +maxNotifAgeMins.value || 60)),
-  });
-  save.textContent = 'Saved';
-  setTimeout(() => (save.textContent = 'Save'), 1200);
-};
+    shareInstall: shareInstall.checked,
+    maxLen: clampNum(maxLen, 100, 2000, 500),
+    maxNotifAgeMins: clampNum(maxNotifAgeMins, 5, 1440, 60),
+    enabled: enabled.checked,
+    desktopNotif: desktopNotif.checked,
+    privacyMode: privacyMode.checked,
+    watchdog: watchdog.checked,
+    watchdogMins: clampNum(watchdogMins, 5, 240, 20),
+    heartbeatHours: clampNum(heartbeatHours, 0, 168, 8),
+    replyEnabled: document.getElementById('replyEnabled').checked,
+  };
+}
 
-debugMode.onchange = () => chrome.storage.local.set({ debugMode: debugMode.checked });
+async function persistAll(key) {
+  await chrome.storage.local.set(settingsPayload());
+  const { acctToken } = await chrome.storage.local.get('acctToken');
+  if (acctToken && (!key || SYNC_KEYS.includes(key))) {
+    toast('Syncing…', true);
+    const r = await chrome.runtime.sendMessage({ kind: 'fvn-acct', op: 'sync' }).catch(() => null);
+    if (!r?.ok) return toast('Saved · sync will retry', false);
+    toast('Synced and saved', true);
+    const busy = document.activeElement?.matches?.('input,textarea,select');
+    if (r.changed && !busy) refreshFields();
+    return;
+  }
+  toast('Saved');
+}
+
+/* Typing is saved 600 ms after the last keystroke; toggles and selects at once. */
+const scheduleSave = key => {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => persistAll(key), 600);
+};
+[channel, maxNotifAgeMins, watchdogMins, heartbeatHours].forEach(el =>
+  el.addEventListener('change', () => persistAll(el.id)));
+[waNumber, apiKey, tgToken, tgChatId, webhookUrl].forEach(el =>
+  el.addEventListener('input', () => scheduleSave(el.id)));
+[tgToken, tgChatId].forEach(el => el.addEventListener('change', () => persistAll(el.id)));
+[enabled, desktopNotif, privacyMode, watchdog, shareInstall, debugMode].forEach(el =>
+  el.addEventListener('change', () => persistAll(el.id)));
+enabled.addEventListener('change', paintHero);
+
 
 /* ------------------------------------------------------- unread since check
    Opening this popup is what marks alerts seen. We grab the snapshot first and
@@ -138,7 +215,7 @@ async function renderUnseen() {
   unseen.innerHTML =
     `<div class="h">${total} new since you last checked</div>` +
     entries.sort((a, b) => b[1] - a[1]).map(([u, n]) =>
-      `<div class="r"><span>${accountLabels[u] || u}</span><b>${n}</b></div>`
+      `<div class="r"><span>${esc(accountLabels[u] || u)}</span><b>${n}</b></div>`
     ).join('') +
     `<div class="f">Cleared — the toolbar badge is reset.</div>`;
   unseen.style.display = 'block';
@@ -148,7 +225,7 @@ async function renderUnseen() {
    Each finding can carry a one-click fix, so the user isn't told what's wrong
    and then left to work out where the control is. */
 const DX_ACTIONS = {
-  enable:     { label: 'Turn alerts on',      run: async () => { enabled.checked = true; await save.onclick(); } },
+  enable:     { label: 'Turn alerts on',      run: async () => { enabled.checked = true; await persistAll('enabled'); } },
   unmute:     { label: 'Unmute now',          run: async () => { await chrome.storage.local.set({ quietUntil: 0 }); } },
   detect:     { label: 'Detect chat ID',      run: async () => detect.onclick() },
   test:       { label: 'Send test again',     run: async () => test.onclick() },
@@ -170,8 +247,8 @@ async function runDiagnose() {
     `<div class="dx-head">${bad ? bad + ' issue' + (bad > 1 ? 's' : '') + ' found' : 'No problems found'} · v${r.version}</div>` +
     items.map((i, n) => `
       <div class="dx-i ${i.level}">
-        <div class="t">${i.title}</div>
-        <div class="d">${i.detail}</div>
+        <div class="t">${esc(i.title)}</div>
+        <div class="d">${esc(i.detail)}</div>
         ${i.action && DX_ACTIONS[i.action]
           ? `<button class="sec-btn" data-dx="${n}">${DX_ACTIONS[i.action].label}</button>` : ''}
       </div>`).join('');
@@ -194,6 +271,10 @@ async function renderAcct() {
   acctIn.style.display = acctToken ? 'block' : 'none';
   acctOut.style.display = acctToken ? 'none' : 'block';
   acctWho.textContent = who || '';
+  if (acctToken && document.activeElement !== acctName) {
+    const p = await chrome.runtime.sendMessage({ kind: 'fvn-profile' }).catch(() => null);
+    if (p && p.ok) acctName.value = p.name || '';
+  }
 }
 // Redraw the fields from storage IN PLACE. A page reload used to throw you back to the Home tab.
 async function refreshFields() { fieldsLoaded = false; await load(); await renderAcct(); }
@@ -208,10 +289,18 @@ async function acctDo(op, extra) {
 }
 acctLogin.onclick = () => acctDo('login', { email: acctEmail.value, password: acctPass.value });
 acctRegister.onclick = () => acctDo('register', { email: acctEmail.value, password: acctPass.value });
+acctNameSave.onclick = async () => {
+  acctMsg.textContent = 'Saving name…';
+  const r = await chrome.runtime.sendMessage({ kind: 'fvn-profile', name: acctName.value }).catch(() => null);
+  acctMsg.textContent = r?.ok
+    ? 'Name saved — it is used on your reviews, including ones already sent.'
+    : (r?.error || 'Something went wrong.');
+  if (r?.ok) acctName.value = r.name || acctName.value;
+};
 acctLogout.onclick = () => acctDo('logout');
 acctSync.onclick = async () => {
   acctMsg.textContent = 'Syncing…';
-  await save.onclick();      // what you've typed isn't stored until it's saved, so save it first
+  await persistAll();        // whatever is on screen goes up first
   const r = await chrome.runtime.sendMessage({ kind: 'fvn-acct', op: 'sync' });
   if (r?.ok && r.changed) await refreshFields();
   acctMsg.textContent = !r?.ok ? (r?.error || 'Sync failed.')
@@ -240,13 +329,8 @@ renderAcct();
   };
 })();
 
-// Every Save also goes up to the account.
-save.addEventListener('click', () => setTimeout(async () => {
-  const r = await chrome.runtime.sendMessage({ kind: 'fvn-acct', op: 'sync' });
-  if (r?.ok && r.changed) refreshFields();      // another computer changed something: show it
-}, 400));
-
-// Opening the popup also syncs, so a change made elsewhere shows up straight away.
+// Every change is already synced by persistAll(); opening the popup also syncs,
+// so a change made elsewhere shows up straight away.
 (async () => {
   const { acctToken } = await chrome.storage.local.get('acctToken');
   if (!acctToken) return;
@@ -273,12 +357,12 @@ scanTest.onclick = async () => {
   const html = r.results.map(res => {
     if (res.error) {
       return `<div class="dx-i warn"><div class="t">Tab not responding</div>
-              <div class="d">${res.url}<br>${res.error}</div></div>`;
+              <div class="d">${esc(res.url)}<br>${esc(res.error)}</div></div>`;
     }
     /* The bell count is what actually triggers notification pings now, so it's
        the first thing to confirm. null means the badge couldn't be located. */
     const bell = res.bellCount === null || res.bellCount === undefined
-      ? `<div class="dx-i fail"><div class="t">Bell counter NOT found — ${res.account || 'account'}</div>
+      ? `<div class="dx-i fail"><div class="t">Bell counter NOT found — ${esc(res.account || 'account')}</div>
          <div class="d">Notification pings can't fire until the badge is located.
          Turn on Debug mode and send the dump.</div></div>`
       : `<div class="dx-i ok"><div class="t">Bell counter found — ${res.bellCount} unread</div>
@@ -292,14 +376,14 @@ scanTest.onclick = async () => {
     }
     const live = res.rows.filter(x => !x.old).length;
     return bell + `<div class="dx-i ok">
-        <div class="t">${res.rows.length} found — ${res.account || 'account'}</div>
+        <div class="t">${res.rows.length} found — ${esc(res.account || 'account')}</div>
         <div class="d">${live} would alert now · ${res.rows.length - live} too old
         (over ${res.cutoffMins} min)</div>
       </div>` +
       res.rows.map(x => `
         <div class="dx-i ${x.old ? 'warn' : 'ok'}">
-          <div class="t">${x.type.toUpperCase()} · from ${x.from}${x.old ? ' · too old' : ''}</div>
-          <div class="d">${x.text.replace(/</g, '&lt;')}
+          <div class="t">${esc(x.type.toUpperCase())} · from ${esc(x.from)}${x.old ? ' · too old' : ''}</div>
+          <div class="d">${esc(x.text)}
           ${x.age === null ? '<br><i>no timestamp found</i>' : `<br><i>${x.age} min ago</i>`}</div>
         </div>`).join('');
   }).join('');
@@ -560,8 +644,9 @@ async function renderUpdate() {
       const origin = new URL(fvnUpdate.url).origin;
       upHelp.href = origin + '/#updates';
       siteLink.href = origin;
+      upHelp.hidden = false;
     } catch {
-      upHelp.style.display = 'none';
+      upHelp.hidden = true;
     }
     updateBanner.style.display = 'block';
   } else {
@@ -576,9 +661,12 @@ upGet.onclick = async () => {
   upGet.textContent = 'Downloading…';
   const r = await chrome.runtime.sendMessage({ kind: 'fvn-download-update' });
   upGet.textContent = r?.ok ? 'Saved to Downloads ✓' : 'Failed — use the link below';
-  setTimeout(() => {
-    const { fvnUpdate } = { fvnUpdate: null };
-    upGet.innerHTML = '1 · Download v<span id="upVer2">' + (upVer.textContent || '') + '</span>';
+  setTimeout(async () => {
+    const { fvnUpdate = {} } = await chrome.storage.local.get('fvnUpdate');
+    if (!fvnUpdate.available) return;
+    upGet.innerHTML = '1 · Download v<span id="upVer2"></span>';
+    const span = document.getElementById('upVer2');
+    if (span) span.textContent = fvnUpdate.version || '';
   }, 5000);
 };
 
@@ -618,27 +706,61 @@ detect.onclick = async () => {
     detect.textContent = `Found: ${r.name}`;
   } else {
     detect.textContent = 'Failed';
-    log.innerHTML = `<div class="bad">${r?.reason || 'unknown'}</div>` + log.innerHTML;
+    log.innerHTML = `<div class="bad">${esc(r?.reason || 'unknown')}</div>` + log.innerHTML;
   }
   setTimeout(() => (detect.textContent = 'Detect chat ID'), 6000);
 };
 
 test.onclick = async () => {
-  test.textContent = 'Sending…';
+  const lbl = document.getElementById('testLbl') || test;
+  lbl.textContent = 'Sending…';
   const r = await chrome.runtime.sendMessage({ kind: 'fvn-test' });
-  test.textContent = r?.ok ? 'Sent ✓' : 'Failed: ' + (r?.reason || '?');
-  setTimeout(() => (test.textContent = 'Send test'), 4000);
+  lbl.textContent = r?.ok ? 'Sent ✓' : 'Failed: ' + (r?.reason || '?');
+  setTimeout(() => (lbl.textContent = 'Send a test'), 4000);
 };
 
 mute.onclick = async () => {
   await chrome.storage.local.set({ quietUntil: Date.now() + 3600e3 });
-  mute.textContent = 'Muted 1h';
+  (document.getElementById('muteLbl') || mute).textContent = 'Muted for 1 hour';
 };
 
 load();
 renderUpdate();
 renderUnseen();
 setInterval(load, 5000);
+
+/* ------------------------------------------------- studio banner (remote)
+   The studio publishes a short notice from the admin page; background keeps
+   the latest one in fvnBanner. "✕" remembers the notice id, so dismissing it
+   keeps it gone for that notice only — the next notice shows again. */
+async function renderStudioBanner() {
+  const [s, seen] = await Promise.all([
+    chrome.storage.local.get('fvnBanner'),
+    chrome.storage.local.get('fvnBannerSeen')
+  ]);
+  const b = s.fvnBanner;
+  const box = document.getElementById('studioBanner');
+  if (!box) return;
+  if (!b || !b.text || b.id === (seen.fvnBannerSeen || '')) { box.style.display = 'none'; return; }
+  document.getElementById('sbTitle').textContent = b.title || 'From the studio';
+  document.getElementById('sbText').textContent = b.text;
+  const a = document.getElementById('sbLink');
+  let href = '';
+  try { const u = new URL(String(b.link || '')); if (u.protocol === 'https:') href = u.href; } catch {}
+  if (href) { a.href = href; a.textContent = b.label || 'Learn more'; a.hidden = false; }
+  else a.hidden = true;
+  box.style.display = 'block';
+}
+document.getElementById('sbClose').onclick = async () => {
+  const { fvnBanner } = await chrome.storage.local.get('fvnBanner');
+  if (fvnBanner && fvnBanner.id) await chrome.storage.local.set({ fvnBannerSeen: fvnBanner.id });
+  document.getElementById('studioBanner').style.display = 'none';
+};
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area === 'local' && (ch.fvnBanner || ch.fvnBannerSeen)) renderStudioBanner();
+});
+renderStudioBanner();
+chrome.runtime.sendMessage({ kind: 'fvn-announce-check' }).catch(() => {});
 
 
 /* ------------------------------------------------------- reply from Telegram */
@@ -647,7 +769,7 @@ setInterval(load, 5000);
   const USER_OK = u => /^[A-Za-z0-9_.-]{3,40}$/.test(u) && !['unknown', 'unidentified', 'system'].includes(u.toLowerCase());
 
   async function renderReply() {
-    const s = await chrome.storage.local.get({ replyEnabled: false, replyAccounts: {}, replyMode: 'test',
+    const s = await chrome.storage.local.get({ replyEnabled: true, replyAccounts: {}, replyMode: 'test',
       replyConfirm: true, fvnAccounts: {}, accountLabels: {} });
     $('replyEnabled').checked = s.replyEnabled;
     $('replyBody').style.display = 'none';                       // one switch only: no per-account ticks, modes or tests
@@ -689,7 +811,7 @@ setInterval(load, 5000);
     } else {
       $('replyMsg').textContent = '';
     }
-    await chrome.storage.local.set({ replyEnabled: on });
+    await persistAll('replyEnabled');
     renderReply();
     if (on) setTimeout(showReplyStatus, 1500);
   };
@@ -704,6 +826,7 @@ setInterval(load, 5000);
       'signed-out': 'Replies are on, but you are not signed in to your extension account. Sign in above.',
       'no-telegram': 'Replies are on, but Telegram is not set up here (bot token and chat ID).',
       'no-fiverr-tab': 'Replies are on, but no Fiverr tab is open in this browser. Open your Fiverr inbox and keep the tab open.',
+      'update-required': 'Replies are paused — this build has been retired. Update the extension from the site to use them again.',
       'error': 'Replies are on, but the relay answered with an error: ' + (st.error || 'unknown') + '.',
       'ok': 'Replies are ready. Listening for: ' + ((st.accounts || []).join(', ') || '—') + ' (checked ' + ago + ').'
     };
@@ -747,8 +870,12 @@ setInterval(load, 5000);
 
 /* "Advanced settings" opens the full-page dashboard in a new tab. */
 (function () {
-  const btn = document.getElementById('openAdv');
-  if (btn) btn.onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
+  ['openAdv', 'openAdv2'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
+  });
+  const oi = document.getElementById('openInbox');
+  if (oi) oi.onclick = () => chrome.tabs.create({ url: 'https://www.fiverr.com/inbox' });
 })();
 
 /* Eye icon on password fields: show / hide what you typed. */

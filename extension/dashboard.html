@@ -4,55 +4,110 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lynch Digitance Alerts · Advanced</title>
+<link rel="stylesheet" href="theme.css">
 <style>
-:root{--ink:#0b2038;--ink2:#0d2542;--panel:#123059;--panel2:#163a68;--line:rgba(217,122,61,.22);--soft:rgba(255,255,255,.08);
-  --gold:#D97A3D;--gold-lt:#F2B583;--text:#f4f1ea;--muted:#a9b5c7;--ok:#4ad991}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
-body{margin:0;background:var(--ink);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
-.layout{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
-aside{background:var(--ink2);border-right:1px solid var(--line);padding:22px 14px;position:sticky;top:0;height:100vh}
-.brand{display:flex;align-items:center;gap:10px;padding:0 8px 18px}
-.brand img{width:34px;height:34px}
-.brand b{display:block;font-size:15px}
-.brand small{color:var(--gold-lt);font-weight:700;font-size:11px;letter-spacing:.06em}
-nav a{display:block;padding:9px 12px;border-radius:9px;color:var(--muted);text-decoration:none;font-weight:600;font-size:14px;margin-bottom:2px}
-nav a:hover,nav a.on{background:rgba(217,122,61,.14);color:var(--gold-lt)}
-aside .ver{position:absolute;left:22px;bottom:18px;color:var(--muted);font-size:12px}
-main{padding:34px 40px 80px;max-width:860px}
-h1{font-size:26px;margin:0 0 4px}
-.lead{color:var(--muted);margin:0 0 26px}
-section{margin-bottom:34px;scroll-margin-top:20px}
-h2{font-size:19px;margin:0 0 4px}
-.sub{color:var(--muted);font-size:13.5px;margin:0 0 14px}
-.card{background:var(--panel);border:1px solid var(--soft);border-radius:14px;padding:6px 18px}
-.row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:14px 0;border-bottom:1px solid var(--soft)}
+body{margin:0;background:var(--paper);color:var(--text);font:14.5px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;font-weight:400}
+.layout{display:grid;grid-template-columns:252px minmax(0,1fr);min-height:100vh}
+
+/* ---------- rail ---------- */
+aside{
+  background:var(--panel);border-right:1px solid var(--line-soft);padding:22px 14px 18px;
+  position:sticky;top:0;height:100vh;display:flex;flex-direction:column;
+}
+.brand{display:flex;align-items:center;gap:11px;padding:0 6px 6px}
+.brand .brandchip{width:38px;height:38px;border-radius:11px}
+.brand .brandtext b{font-size:15px}
+.brand small{color:var(--gold);font-weight:700;font-size:9px;letter-spacing:.24em;text-transform:uppercase;display:block;margin-top:3px}
+nav{margin-top:18px;display:flex;flex-direction:column;gap:3px}
+nav a{
+  display:block;padding:10px 12px;border-radius:9px;color:var(--muted);text-decoration:none;
+  font-weight:600;font-size:13.5px;position:relative;transition:background .15s,color .15s;
+}
+nav a:hover{background:var(--hover);color:var(--text)}
+nav a.on{background:var(--hover);color:var(--gold)}
+nav a.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:3px;background:var(--gold)}
+aside .foot{margin-top:auto;padding:14px 6px 0;border-top:1px solid var(--line-soft);display:flex;flex-direction:column;gap:10px}
+aside .ver{color:var(--faint);font-size:11.5px}
+aside .foot .themebtn{width:100%;padding:8px 12px;justify-content:center}
+
+/* ---------- main ---------- */
+main{padding:0 40px 80px;max-width:1120px;width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 26px;align-content:start}
+.topline{padding:30px 0 18px;border-bottom:1px solid var(--line-soft);margin-bottom:26px;grid-column:1/-1}
+.eyebrow{font-size:10px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:var(--gold)}
+h1{font-size:28px;margin:5px 0 6px;letter-spacing:-.02em}
+.lead{color:var(--muted);margin:0;font-size:14.5px;font-weight:400;max-width:600px}
+section{margin-bottom:32px;scroll-margin-top:20px}
+#about{grid-column:1/-1}
+h2{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;font-weight:400;margin:0 0 14px;max-width:620px}
+.card{background:var(--panel);border:1px solid var(--line-soft);border-radius:16px;padding:6px 18px;box-shadow:var(--shadow)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:14px 2px;border-bottom:1px solid var(--line-soft)}
 .row:last-child{border-bottom:0}
-.row b{display:block;font-size:14.5px}
-.row span.d{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.row b{display:block;font-size:15px;font-weight:600}
+.row span.d{display:block;color:var(--muted);font-size:13.5px;font-weight:400;margin-top:2px}
+.row.credit b{font-size:15px;font-weight:700}
+.row.credit span.d{font-size:13px}
+.row.credit span.d strong{color:var(--text);font-weight:700}
+
+/* switch */
 .sw{position:relative;width:44px;height:24px;flex:none}
 .sw input{opacity:0;width:100%;height:100%;position:absolute;inset:0;margin:0;cursor:pointer;z-index:2}
-.sw i{position:absolute;inset:0;border-radius:999px;background:rgba(255,255,255,.14);transition:.15s}
-.sw i:after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.15s}
-.sw input:checked+i{background:var(--gold)}
+.sw i{position:absolute;inset:0;border-radius:999px;background:var(--line-soft);transition:.15s}
+.sw i:after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:.15s}
+.sw input:checked+i{background:linear-gradient(135deg,var(--gold-lt),var(--gold))}
 .sw input:checked+i:after{transform:translateX(20px)}
-input[type=text],input[type=number],input[type=password],select{background:var(--ink2);border:1px solid var(--soft);color:var(--text);border-radius:9px;padding:9px 11px;font:inherit;outline:none;min-width:0}
-input:focus,select:focus{border-color:var(--gold)}
+.sw input:focus-visible+i{outline:2px solid var(--gold);outline-offset:2px}
+
+input[type=text],input[type=number],input[type=password],select{
+  background:var(--panel-2);border:1px solid var(--line-soft);color:var(--text);
+  border-radius:9px;padding:9px 11px;font:inherit;outline:none;min-width:0;
+}
+input:focus,select:focus{border-color:var(--gold);background:var(--panel)}
 input[type=number]{width:96px}
 .wide{width:260px}
-.btn{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--soft);border-radius:9px;padding:9px 14px;font:inherit;font-weight:700;cursor:pointer}
-.btn:hover{border-color:var(--gold);color:var(--gold-lt)}
-.btn.danger:hover{border-color:#ff8f8f;color:#ff8f8f}
-.empty{color:var(--muted);font-size:13.5px;padding:14px 0}
-#toast{position:fixed;right:22px;bottom:22px;background:var(--ok);color:#06241a;font-weight:800;padding:9px 16px;border-radius:999px;opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none}
+.btn{
+  background:var(--panel-2);color:var(--text);border:1px solid var(--line-soft);
+  border-radius:9px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer;
+  transition:border-color .15s,color .15s;
+}
+.btn:hover{border-color:var(--gold);color:var(--gold)}
+.btn.danger:hover{border-color:var(--bad);color:var(--bad)}
+.empty{color:var(--muted);font-size:14px;padding:14px 0}
+#toast{
+  position:fixed;right:22px;bottom:22px;background:var(--ok);color:var(--gold-ink);
+  font-weight:700;padding:9px 16px;border-radius:999px;opacity:0;transform:translateY(8px);
+  transition:.2s;pointer-events:none;box-shadow:var(--shadow);
+}
 #toast.on{opacity:1;transform:none}
-a{color:var(--gold-lt)}
-@media(max-width:760px){.layout{grid-template-columns:1fr}aside{position:static;height:auto}aside .ver{position:static;margin-top:10px}main{padding:24px 18px 70px}.wide{width:100%}}
-#maintScreen{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px 20px;text-align:center;background:var(--ink)}
+a{color:var(--gold)}
+.row a{color:var(--gold);font-weight:700;text-decoration:none}
+.row a:hover{text-decoration:underline}
+
+#maintScreen{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px 20px;text-align:center;background:#0b2038}
 #maintScreen[hidden]{display:none}
-.mt{max-width:380px}.mt h1{font-size:24px;margin:10px 0 12px}.mt p{color:#cbd6e6;margin:0 0 10px}
+.mt{max-width:380px}.mt h1{font-size:24px;margin:10px 0 12px;color:#fff}.mt p{color:#cbd6e6;margin:0 0 10px}
 body.maint .layout,body.maint #toast{display:none!important}
+
+@media(max-width:1100px){
+  main{display:block;max-width:900px}
+}
+@media(max-width:860px){
+  .layout{grid-template-columns:1fr}
+  aside{position:static;height:auto;padding:16px 16px 14px;border-right:0;border-bottom:1px solid var(--line-soft)}
+  nav{flex-direction:row;flex-wrap:wrap;gap:4px;margin-top:12px}
+  nav a{padding:8px 11px;font-size:12.5px}
+  nav a.on::before{display:none}
+  aside .foot{margin-top:12px;flex-direction:row;align-items:center;justify-content:space-between;border-top:0;padding:0}
+  aside .foot .themebtn{width:auto}
+  main{padding:0 18px 70px}
+  .topline{padding-top:22px}
+  .wide{width:100%}
+  .row{flex-wrap:wrap}
+}
 </style>
+<script src="theme.js"></script>
 </head>
 <body>
 
@@ -62,14 +117,17 @@ body.maint .layout,body.maint #toast{display:none!important}
     <h1 id="maintTitle">🔧 UNDERGOING MAINTENANCE</h1>
     <p id="maintMsg">We are working on the extension. Alerts may be delayed for a while.</p>
     <ol id="maintSteps" hidden style="text-align:left;font-size:13px;color:#cbd6e6;padding-left:18px"><li>Press Download below.</li><li>Unzip it over your existing extension folder, replacing the files.</li><li>Open chrome://extensions and press Reload. Your settings are kept.</li></ol>
-    <a id="maintDl" hidden target="_blank" rel="noopener" href="https://alerts.lynchdigitancestudios.workers.dev/lynch-digitance-alerts.zip" style="display:inline-block;margin:6px 0 12px;padding:11px 20px;border-radius:10px;background:linear-gradient(135deg,#F2B583,#D97A3D);color:#1a1200;font-weight:800;text-decoration:none">Download the update</a>
-    <p id="maintSub" style="color:var(--muted);font-size:13px">We will message you on Telegram as soon as it is back to normal.</p>
+    <a id="maintDl" hidden target="_blank" rel="noopener" href="https://alerts.lynchdigitancestudios.workers.dev/lynch-digitance-alerts.zip" style="display:inline-block;margin:6px 0 12px;padding:11px 20px;border-radius:10px;background:linear-gradient(135deg,#F2B583,#D97A3D);color:#1a1200;font-weight:700;text-decoration:none">Download the update</a>
+    <p id="maintSub" style="color:#a9b5c7;font-size:13px">We will message you on Telegram as soon as it is back to normal.</p>
   </div>
 </div>
 
 <div class="layout">
   <aside>
-    <div class="brand"><img src="icon128.png" alt=""><div><b>Lynch Digitance</b><small>ALERTS · ADVANCED</small></div></div>
+    <div class="brand">
+      <span class="brandchip"><img src="mark.png" alt=""></span>
+      <div class="brandtext"><b>Lynch <span>Digitance</span></b><small>Alerts · Advanced</small></div>
+    </div>
     <nav>
       <a href="#general" class="on">General</a>
       <a href="#delivery">Delivery</a>
@@ -79,20 +137,26 @@ body.maint .layout,body.maint #toast{display:none!important}
       <a href="#trouble">Troubleshooting</a>
       <a href="#about">About</a>
     </nav>
-    <div class="ver" id="ver"></div>
+    <div class="foot">
+      <button class="themebtn" data-theme-toggle type="button">☾ Dark</button>
+      <div class="ver" id="ver"></div>
+    </div>
   </aside>
 
   <main>
-    <h1>Advanced settings</h1>
-    <p class="lead">Everything here already has a sensible default. You normally never need to open this page. Changes save by themselves.</p>
+    <div class="topline">
+      <div class="eyebrow">Lynch Digitance · Alerts</div>
+      <h1>Advanced settings</h1>
+      <p class="lead">The defaults already suit most people, so this page is optional. Flip anything and it saves itself — there is nothing to submit.</p>
+    </div>
 
     <section id="general">
       <h2>General</h2>
-      <p class="sub">Master switches.</p>
+      <p class="sub">The switches that rule everything else.</p>
       <div class="card">
-        <div class="row"><div><b>Alerts enabled</b><span class="d">Turn this off to stop all alerts. Use "Mute 1h" in the popup for a short break instead.</span></div>
+        <div class="row"><div><b>Alerts enabled</b><span class="d">Off stops every alert. For a short break, use "Mute 1 hour" in the popup instead.</span></div>
           <label class="sw"><input type="checkbox" id="enabled"><i></i></label></div>
-        <div class="row"><div><b>Desktop notification too</b><span class="d">Show a Chrome notification next to the Telegram alert.</span></div>
+        <div class="row"><div><b>Desktop notification as well</b><span class="d">Show a Chrome notification next to the Telegram alert.</span></div>
           <label class="sw"><input type="checkbox" id="desktopNotif"><i></i></label></div>
         <div class="row"><div><b>Privacy mode</b><span class="d">Alerts show who wrote, but not the message text.</span></div>
           <label class="sw"><input type="checkbox" id="privacyMode"><i></i></label></div>
@@ -101,7 +165,7 @@ body.maint .layout,body.maint #toast{display:none!important}
 
     <section id="delivery">
       <h2>Delivery</h2>
-      <p class="sub">Telegram is recommended and is set up in the extension popup (bot token and chat ID). Other channels live here.</p>
+      <p class="sub">Telegram is set up in the popup and is the one we recommend. The other routes are added here.</p>
       <div class="card">
         <div class="row"><div><b>Channel</b><span class="d">Where alerts are sent.</span></div>
           <select id="channel"><option value="telegram">Telegram</option><option value="callmebot">WhatsApp (CallMeBot)</option><option value="webhook">Custom webhook</option></select></div>
@@ -113,40 +177,44 @@ body.maint .layout,body.maint #toast{display:none!important}
 
     <section id="alerts">
       <h2>Alerts</h2>
-      <p class="sub">What counts as new.</p>
+      <p class="sub">Where the line sits between "new" and "already seen".</p>
       <div class="card">
-        <div class="row"><div><b>Ignore notifications older than</b><span class="d">Fiverr's panel keeps days of history. Without this, the first check after an update would alert you about all of it. 60 is a good value.</span></div>
-          <div><input type="number" id="maxNotifAgeMins" min="5" max="1440"> <span class="d" style="display:inline;margin-left:4px">minutes</span></div></div>
+        <div class="row"><div><b>Ignore notifications older than</b><span class="d">Fiverr keeps days of history. This stops the first check after an update from replaying all of it. 60 minutes is a good number.</span></div>
+          <div style="white-space:nowrap"><input type="number" id="maxNotifAgeMins" min="5" max="1440"> <span class="d" style="display:inline;margin-left:4px">minutes</span></div></div>
+        <div class="row"><div><b>Tell me when a buyer comes online</b><span class="d">A short Telegram ping when someone in your inbox goes online. Once per buyer per 30 minutes, and only while the Fiverr inbox tab is open.</span></div>
+          <label class="sw"><input type="checkbox" id="onlineAlerts"><i></i></label></div>
       </div>
     </section>
 
     <section id="accounts">
       <h2>Account names</h2>
-      <p class="sub">Alerts show each Fiverr username. Add a friendlier name here if you like. Leave it empty to keep the username. Accounts appear once the extension has seen them.</p>
+      <p class="sub">A friendlier name for each Fiverr account, used in alerts. Empty keeps the username. Accounts show up here once the extension has seen them.</p>
       <div class="card" id="labels"></div>
     </section>
 
     <section id="uptime">
       <h2>Uptime</h2>
-      <p class="sub">For unattended machines. A tab that logs out or crashes stops watching silently; these make that failure loud.</p>
+      <p class="sub">Built for a computer that runs all day. If a tab logs out or dies, watching stops without a sound — these make it noticeable.</p>
       <div class="card">
         <div class="row"><div><b>Warn me if an account stops being watched</b></div>
           <label class="sw"><input type="checkbox" id="watchdog"><i></i></label></div>
         <div class="row"><div><b>Warn after</b><span class="d">Minutes of silence before the warning.</span></div>
-          <div><input type="number" id="watchdogMins" min="5" max="240"> <span class="d" style="display:inline;margin-left:4px">minutes</span></div></div>
-        <div class="row"><div><b>"Still watching" message every</b><span class="d">If the whole browser or computer dies, the missing message is your signal. 0 turns it off.</span></div>
-          <div><input type="number" id="heartbeatHours" min="0" max="168"> <span class="d" style="display:inline;margin-left:4px">hours</span></div></div>
+          <div style="white-space:nowrap"><input type="number" id="watchdogMins" min="5" max="240"> <span class="d" style="display:inline;margin-left:4px">minutes</span></div></div>
+        <div class="row"><div><b>"Still watching" message every</b><span class="d">If the browser or computer dies, the one that never arrives is your warning. 0 turns it off.</span></div>
+          <div style="white-space:nowrap"><input type="number" id="heartbeatHours" min="0" max="168"> <span class="d" style="display:inline;margin-left:4px">hours</span></div></div>
       </div>
     </section>
 
     <section id="trouble">
       <h2>Troubleshooting</h2>
-      <p class="sub">Only needed when we ask you for it.</p>
+      <p class="sub">You only need these if we ask. They are here to chase down a specific problem.</p>
       <div class="card">
         <div class="row"><div><b>Debug mode</b><span class="d">Captures what Fiverr sends, so a problem can be diagnosed. It grows over time, so turn it off when finished.</span></div>
           <label class="sw"><input type="checkbox" id="debugMode"><i></i></label></div>
         <div class="row"><div><b>Debug data</b><span class="d" id="dbgCount">0 captured</span></div>
           <div><button class="btn" id="copyDbg">Copy</button> <button class="btn" id="clearDbg">Clear</button></div></div>
+        <div class="row"><div><b>Check online detection</b><span class="d">Shows what the extension can see on each inbox row. Handy when online pings look wrong.</span></div>
+          <button class="btn" id="checkPresence">Copy report</button></div>
         <div class="row"><div><b>Reset advanced settings</b><span class="d">Puts everything on this page back to its default.</span></div>
           <button class="btn danger" id="resetAdv">Reset</button></div>
       </div>
@@ -157,6 +225,8 @@ body.maint .layout,body.maint #toast{display:none!important}
       <div class="card">
         <div class="row"><div><b>Lynch Digitance Alerts</b><span class="d" id="aboutVer"></span></div>
           <a href="https://alerts.lynchdigitancestudios.workers.dev" target="_blank" rel="noopener">Website ↗</a></div>
+        <div class="row credit"><div><b>Founder &amp; Lead Developer</b><span class="d"><strong>Emmanuel Innocent</strong> · Founder of <a href="https://www.lynchdigitancestudios.workers.dev" target="_blank" rel="noopener">Lynch Digitance Studios</a></span></div></div>
+        <div class="row credit"><div><b>Co-founder</b><span class="d"><strong>Gansallo Samuel</strong> · Founder of Iffy Studios</span></div></div>
         <div class="row"><div><b>Anonymous install count</b><span class="d">Once a day: a random ID, the version and your alert channel. No Fiverr data, messages or tokens.</span></div><span class="d">always on</span></div>
       </div>
     </section>

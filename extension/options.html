@@ -3,160 +3,214 @@
 <head>
 <meta charset="utf-8">
 <title>Lynch Digitance Alerts</title>
+<link rel="stylesheet" href="theme.css">
 <style>
-/* Lynch Digitance brand: black ground, gold accent, warm off-white text. */
-:root{
-  --gold:#D97A3D;
-  --gold-lt:#F2B583;
-  --gold-dk:#A6511F;
-  --ink:#0a0a0a;
-  --panel:#121110;
-  --panel-2:#171614;
-  --line:rgba(232,181,74,.20);
-  --line-soft:rgba(255,255,255,.07);
-  --text:#f4f1ea;
-  --muted:#948d80;
-  --ok:#4ad991;
-  --bad:#ff8f8f;
-}
 *{box-sizing:border-box}
+/* ---------- layout shell: popup (narrow) and full options page (wide) ---------- */
 body{
-  width:396px;margin:0;padding:0;background:var(--ink);color:var(--text);
-  font:13px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;
+  width:396px;max-width:100%;margin:0;background:var(--paper);color:var(--text);
+  font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;font-weight:400;-webkit-font-smoothing:antialiased;
 }
+@media(min-width:900px){body{width:auto}}
 ::-webkit-scrollbar{width:8px}
 ::-webkit-scrollbar-track{background:transparent}
-::-webkit-scrollbar-thumb{background:rgba(232,181,74,.22);border-radius:8px}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
 
-/* ---------- header ---------- */
-header{
-  padding:16px 18px 14px;border-bottom:1px solid var(--line);
-  background:radial-gradient(120% 160% at 0% 0%,rgba(232,181,74,.10),rgba(0,0,0,0) 62%);
+.app{display:flex;flex-direction:column;min-height:100vh}
+.main{display:flex;flex-direction:column;min-width:0;flex:1}
+
+/* narrow (popup): slim brand strip on top, navigation docked at the bottom */
+.poptop{display:flex;align-items:center;gap:9px;padding:10px 14px;border-bottom:1px solid var(--line-soft);background:var(--panel)}
+.poptop .themebtn{margin-left:auto}
+.rail{position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--panel);border-top:1px solid var(--line-soft)}
+.railtop{display:none}
+.advbtn{display:none}
+
+.tabs{display:flex;gap:4px;padding:5px 8px 7px;border-bottom:0;overflow:visible}
+.tab{
+  flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;white-space:nowrap;
+  background:none;border:0;border-radius:10px;color:var(--muted);
+  padding:6px 2px 5px;font:inherit;font-size:10px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;
+  cursor:pointer;position:relative;
 }
-.brand{display:flex;align-items:center;gap:10px}
-.brand .mark{height:26px;width:auto}
-.brand .word{height:17px;width:auto}
-.tagline{margin-top:8px;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.tab svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tab:hover{color:var(--text)}
+.tab.on{color:var(--gold);background:var(--hover)}
+.tab.on::after{content:"";position:absolute;top:-5px;width:26px;height:2px;border-radius:2px;background:var(--gold)}
 
-.body{padding:16px 18px 20px}
+.topbar{display:none}
+.body{padding:14px 14px 92px;flex:1}
+.pane[hidden]{display:none!important}
+
+/* ---------- home: status hero, quick actions, activity ---------- */
+.hero{
+  padding:17px 17px 15px;margin-bottom:12px;border-radius:18px;
+  background:linear-gradient(155deg,var(--panel),var(--panel-2));
+  border:1px solid var(--line-soft);box-shadow:var(--shadow);
+}
+.hero-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.live{display:inline-flex;align-items:center;gap:7px;font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.live i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px rgba(21,122,76,.14)}
+.hero.off .live i{background:var(--bad);box-shadow:0 0 0 4px rgba(179,57,44,.14)}
+.hero-ver{font-size:10px;color:var(--faint);font-weight:700}
+.hero-row{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.hero h2{margin:0;font-size:23px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
+.hero-sub{margin:6px 0 0;font-size:12.5px;font-weight:400;color:var(--muted);line-height:1.5}
+.bigswitch{position:relative;display:block;width:58px;height:32px;flex:none;cursor:pointer}
+.bigswitch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:2}
+.bigswitch i{position:absolute;inset:0;border-radius:999px;background:var(--line-soft);transition:.2s}
+.bigswitch i::after{content:"";position:absolute;left:3px;top:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.25);transition:.2s}
+.bigswitch input:checked+i{background:linear-gradient(135deg,var(--gold-lt),var(--gold))}
+.bigswitch input:checked+i::after{transform:translateX(26px)}
+.bigswitch input:focus-visible+i{outline:2px solid var(--gold);outline-offset:2px}
+
+.qa{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.qa button{
+  display:flex;align-items:center;gap:9px;justify-content:flex-start;width:100%;
+  padding:12px 11px;border-radius:12px;border:1px solid var(--line-soft);background:var(--panel);
+  color:var(--text);font-weight:700;font-size:12.5px;box-shadow:var(--shadow);
+}
+.qa button:hover{border-color:var(--gold);color:var(--gold)}
+.qa .qi{width:27px;height:27px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:8px;background:var(--hover);color:var(--gold);font-size:14px}
+.qa .primary{background:linear-gradient(135deg,var(--gold-lt),var(--gold) 48%,var(--gold-dk));border-color:transparent}
+.qa .primary .qi{background:rgba(255,255,255,.22);color:var(--gold-ink)}
+
+.act{background:var(--panel);border:1px solid var(--line-soft);border-radius:16px;padding:13px 15px;box-shadow:var(--shadow)}
+.act-h{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px}
+.act-h b{font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--gold)}
+.act-h span{font-size:10.5px;color:var(--faint)}
+#log{margin-top:4px;border-top:1px solid var(--line-soft);padding-top:7px;max-height:118px}
 
 /* ---------- sections ---------- */
-.sec{margin-bottom:18px}
-.sec-t{
-  font-size:10.5px;font-weight:800;letter-spacing:.15em;text-transform:uppercase;
-  color:var(--gold);margin-bottom:10px;display:flex;align-items:center;gap:9px;
+.sec{
+  background:var(--panel);border:1px solid var(--line-soft);border-radius:14px;
+  padding:16px;margin-bottom:14px;box-shadow:var(--shadow);
 }
-.sec-t::after{content:"";flex:1;height:1px;background:var(--line)}
+.sec-t{
+  font-size:11px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+  color:var(--gold);margin-bottom:12px;display:flex;align-items:center;gap:9px;
+}
+.sec-t::after{content:"";flex:1;height:1px;background:var(--line-soft)}
 
-label{display:block;margin:11px 0 5px;font-weight:600;font-size:12px;color:var(--text)}
-.hint{color:var(--muted);font-size:10.5px;margin-top:4px;line-height:1.5}
+label{display:block;margin:12px 0 6px;font-weight:600;font-size:13px;color:var(--text)}
+.hint{color:var(--muted);font-size:11.5px;font-weight:400;margin-top:6px;line-height:1.6}
 
 input[type=text],input[type=number],select{
-  width:100%;padding:8px 10px;border:1px solid var(--line-soft);border-radius:8px;
-  background:var(--panel);color:var(--text);font:inherit;font-size:12.5px;outline:none;
+  width:100%;padding:8px 10px;border:1px solid var(--line-soft);border-radius:9px;
+  background:var(--panel-2);color:var(--text);font:inherit;font-size:13.5px;font-weight:400;outline:none;
   transition:border-color .18s,background .18s;
 }
-input[type=text]:focus,input[type=number]:focus,select:focus{border-color:var(--gold);background:var(--panel-2)}
-input::placeholder{color:#5f594f}
+input[type=text]:focus,input[type=number]:focus,select:focus{border-color:var(--gold);background:var(--panel)}
+input::placeholder{color:var(--faint)}
 .pw{position:relative}
 .pw input{padding-right:40px!important}
 .pw .eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:32px;height:32px;display:flex;align-items:center;justify-content:center;background:none;border:0;border-radius:8px;color:var(--muted);cursor:pointer;padding:0}
-.pw .eye:hover,.pw .eye:focus-visible{color:var(--gold);outline:none;background:rgba(255,255,255,.06)}
+.pw .eye:hover,.pw .eye:focus-visible{color:var(--gold);outline:none;background:var(--hover)}
 .pw .eye svg[hidden]{display:none}
 select{cursor:pointer}
-option{background:#121110;color:var(--text)}
+option{background:var(--panel);color:var(--text)}
 
 /* checkbox rows */
-.row{display:flex;align-items:center;gap:9px;margin:9px 0}
-.row label{margin:0;font-weight:400;font-size:12.5px;color:var(--text);cursor:pointer}
+.row{display:flex;align-items:center;gap:9px;margin:10px 0}
+.row label{margin:0;font-weight:500;font-size:13px;color:var(--text);cursor:pointer}
 input[type=checkbox]{
   appearance:none;width:17px;height:17px;flex:0 0 17px;border-radius:5px;cursor:pointer;
-  border:1px solid var(--line);background:var(--panel);position:relative;transition:.16s;
+  border:1px solid var(--line);background:var(--panel-2);position:relative;transition:.16s;
 }
-input[type=checkbox]:checked{background:linear-gradient(135deg,var(--gold-lt),var(--gold-dk));border-color:var(--gold)}
+input[type=checkbox]:checked{background:linear-gradient(135deg,var(--gold-lt),var(--gold) 50%,var(--gold-dk));border-color:var(--gold)}
 input[type=checkbox]:checked::after{
   content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;
-  border:solid #16120a;border-width:0 2px 2px 0;transform:rotate(42deg);
+  border:solid var(--gold-ink);border-width:0 2px 2px 0;transform:rotate(42deg);
 }
 
 /* ---------- buttons ---------- */
 button{
-  padding:8px 14px;border:1px solid transparent;border-radius:8px;cursor:pointer;
-  font:inherit;font-weight:700;font-size:12px;transition:transform .14s,box-shadow .2s,border-color .2s,background .2s;
+  padding:8px 14px;border:1px solid transparent;border-radius:9px;cursor:pointer;
+  font:inherit;font-weight:600;font-size:13px;transition:transform .14s,box-shadow .2s,border-color .2s,background .2s;
 }
 button:active{transform:translateY(1px)}
 .primary{
   background:linear-gradient(135deg,var(--gold-lt),var(--gold) 48%,var(--gold-dk));
-  color:#16120a;box-shadow:0 6px 18px -8px rgba(232,181,74,.75);
+  color:var(--gold-ink);box-shadow:0 8px 20px -12px rgba(200,100,43,.85);
 }
-.primary:hover{box-shadow:0 10px 26px -8px rgba(232,181,74,.9)}
-.sec-btn{background:rgba(255,255,255,.04);color:var(--text);border-color:var(--line-soft)}
+.primary:hover{box-shadow:0 12px 26px -12px rgba(200,100,43,.9)}
+.sec-btn{background:var(--panel-2);color:var(--text);border-color:var(--line-soft)}
 .sec-btn:hover{border-color:var(--gold);color:var(--gold)}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 
 /* ---------- banners ---------- */
 #updateBanner{margin-bottom:16px}
 .banner{
-  background:linear-gradient(160deg,rgba(232,181,74,.13),rgba(232,181,74,.04));
-  border:1px solid var(--gold);border-radius:10px;padding:12px 13px;
+  background:linear-gradient(160deg,rgba(200,100,43,.10),rgba(200,100,43,.03));
+  border:1px solid var(--line);border-radius:12px;padding:12px 13px;
 }
-.banner .t{font-weight:800;color:var(--gold);font-size:12.5px}
-.banner .n{font-size:11.5px;color:var(--muted);margin:6px 0 10px}
+.banner .t{font-weight:700;color:var(--gold);font-size:13.5px}
+.banner .n{font-size:12.5px;font-weight:400;color:var(--muted);margin:6px 0 10px}
 .banner a.dl{
   display:inline-block;background:linear-gradient(135deg,var(--gold-lt),var(--gold-dk));
-  color:#16120a;font-weight:800;font-size:11.5px;padding:6px 13px;border-radius:7px;text-decoration:none;
+  color:var(--gold-ink);font-weight:700;font-size:12.5px;padding:6px 13px;border-radius:8px;text-decoration:none;
 }
-.banner .steps{font-size:10.5px;color:var(--muted);margin-top:9px;line-height:1.65}
-.banner .dlraw{display:inline-block;margin-top:7px;font-size:10px;color:#7d766a;text-decoration:underline}
+.banner .steps{font-size:11.5px;color:var(--muted);margin-top:9px;line-height:1.65}
+.banner .dlraw{display:inline-block;margin-top:7px;font-size:10.5px;color:var(--faint);text-decoration:underline}
 .sitelink{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
-  margin-top:14px;padding:9px 12px;border-radius:9px;font-size:11.5px;
+  margin-top:14px;padding:9px 12px;border-radius:10px;font-size:12.5px;
   background:var(--panel);border:1px solid var(--line-soft);color:var(--muted);
   text-decoration:none;transition:border-color .2s,color .2s;
 }
 .sitelink:hover{border-color:var(--gold);color:var(--gold)}
 .sitelink b{color:var(--text);font-weight:700}
 .banner .steps b.k{color:var(--text)}
+
+/* ---------- studio banner (published from the admin page, no re-install) ---------- */
+#studioBanner{margin-bottom:14px}
+#studioBanner .banner{position:relative;padding-right:36px}
+#studioBanner .bx{
+  position:absolute;top:6px;right:6px;width:24px;height:24px;border:0;border-radius:6px;
+  background:none;color:var(--muted);font-size:13px;line-height:1;cursor:pointer;padding:0;
+}
+#studioBanner .bx:hover,#studioBanner .bx:focus-visible{color:var(--gold);background:var(--hover);outline:none}
+#studioBanner .lnk{display:inline-block;font-size:11.5px;font-weight:700;color:var(--gold)}
 code{
-  background:#000;color:var(--gold);padding:1px 6px;border-radius:5px;
-  font-family:ui-monospace,"Cascadia Code",monospace;font-size:10.5px;
+  background:var(--code-bg);color:var(--gold);padding:1px 6px;border-radius:5px;
+  font-family:ui-monospace,"Cascadia Code",monospace;font-size:11.5px;font-weight:500;
 }
 
 /* ---------- unread ---------- */
 #unseen{
-  margin-bottom:16px;padding:12px 13px;border-radius:10px;
-  background:linear-gradient(160deg,rgba(232,181,74,.13),rgba(232,181,74,.04));
-  border:1px solid var(--gold);
+  margin-bottom:16px;padding:12px 13px;border-radius:12px;
+  background:linear-gradient(160deg,rgba(200,100,43,.10),rgba(200,100,43,.03));
+  border:1px solid var(--line);
 }
-#unseen .h{font-size:12.5px;font-weight:800;color:var(--gold);margin-bottom:8px}
-#unseen .r{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;padding:3px 0}
+#unseen .h{font-size:13px;font-weight:700;color:var(--gold);margin-bottom:8px}
+#unseen .r{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;padding:3px 0}
 #unseen .r b{
-  background:linear-gradient(135deg,var(--gold-lt),var(--gold-dk));color:#16120a;
-  font-weight:800;border-radius:999px;padding:1px 9px;font-size:10.5px;
+  background:linear-gradient(135deg,var(--gold-lt),var(--gold-dk));color:var(--gold-ink);
+  font-weight:700;border-radius:999px;padding:1px 9px;font-size:11px;
 }
-#unseen .f{font-size:10px;color:#6d675c;margin-top:8px}
+#unseen .f{font-size:10.5px;color:var(--faint);margin-top:8px}
 
 /* ---------- account labels ---------- */
 .lbl-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .lbl-row .u{
-  flex:0 0 118px;font-size:10.5px;color:var(--muted);font-family:ui-monospace,monospace;
+  flex:0 0 118px;font-size:11.5px;color:var(--muted);font-family:ui-monospace,monospace;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
-.lbl-row input{flex:1;padding:6px 9px;font-size:12px}
-.lbl-empty{font-size:11px;color:#6d675c;font-style:italic}
+.lbl-row input{flex:1;padding:6px 9px;font-size:13px}
+.lbl-empty{font-size:12px;color:var(--faint);font-style:italic}
 
 /* ---------- status + log ---------- */
 #status{
-  margin-top:14px;padding:10px 12px;border-radius:9px;font-size:11.5px;
-  background:var(--panel);border:1px solid var(--line-soft);color:var(--muted);
+  margin-top:14px;padding:10px 12px;border-radius:10px;font-size:11.5px;
+  background:var(--panel-2);border:1px solid var(--line-soft);color:var(--muted);
 }
 #status #accounts{color:var(--text);font-weight:600}
 #log{
-  margin-top:10px;max-height:150px;overflow:auto;font-size:10.5px;
+  margin-top:10px;max-height:150px;overflow:auto;font-size:11.5px;
   border-top:1px solid var(--line-soft);padding-top:9px;color:var(--muted);
   font-family:ui-monospace,monospace;line-height:1.7;
 }
-#log i{color:#6d675c;font-style:normal}
+#log i{color:var(--faint);font-style:normal}
 .ok{color:var(--ok);font-weight:700}
 .bad{color:var(--bad);font-weight:700}
 
@@ -164,30 +218,30 @@ code{
 #dx{margin-top:10px}
 #dx:empty{display:none}
 .dx-i{
-  border-radius:9px;padding:10px 12px;margin-bottom:7px;font-size:11.5px;
+  border-radius:10px;padding:10px 12px;margin-bottom:7px;font-size:12.5px;
   border:1px solid var(--line-soft);background:var(--panel);
 }
-.dx-i.fail{border-color:rgba(255,143,143,.45);background:rgba(255,90,90,.06)}
-.dx-i.warn{border-color:rgba(232,181,74,.42);background:rgba(232,181,74,.05)}
-.dx-i.ok{border-color:rgba(74,217,145,.35);background:rgba(74,217,145,.05)}
-.dx-i .t{font-weight:800;font-size:12px;margin-bottom:3px}
+.dx-i.fail{border-color:rgba(179,57,44,.4);background:rgba(179,57,44,.06)}
+.dx-i.warn{border-color:var(--line);background:rgba(200,100,43,.05)}
+.dx-i.ok{border-color:rgba(21,122,76,.35);background:rgba(21,122,76,.05)}
+.dx-i .t{font-weight:700;font-size:13px;margin-bottom:3px}
 .dx-i.fail .t{color:var(--bad)}
 .dx-i.warn .t{color:var(--gold)}
 .dx-i.ok   .t{color:var(--ok)}
-.dx-i .d{color:var(--muted);line-height:1.55}
-.dx-i button{margin-top:8px;padding:5px 11px;font-size:11px}
+.dx-i .d{color:var(--muted);line-height:1.55;font-weight:400}
+.dx-i button{margin-top:8px;padding:5px 11px;font-size:12px}
 .dx-head{font-size:10.5px;color:var(--muted);margin:2px 0 8px}
 
 /* ---------- LYNCH AI ASSISTANT ---------- */
 #aiBox{
-  margin-top:10px;border:1px solid var(--line);border-radius:12px;overflow:hidden;
-  background:linear-gradient(170deg,#141312,#0c0b0a);
+  margin-top:10px;border:1px solid var(--line);border-radius:14px;overflow:hidden;
+  background:var(--panel);
 }
 .ai-head{
-  display:flex;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);
-  background:radial-gradient(120% 160% at 0% 0%,rgba(232,181,74,.14),rgba(0,0,0,0) 65%);
+  display:flex;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line-soft);
+  background:radial-gradient(120% 160% at 0% 0%,rgba(200,100,43,.12),transparent 65%);
 }
-.ai-head .n{font-weight:800;font-size:11.5px;letter-spacing:.03em}
+.ai-head .n{font-weight:700;font-size:11.5px;letter-spacing:.03em}
 .ai-head .n span{color:var(--gold)}
 .ai-x{margin-left:auto;background:none;border:0;color:var(--muted);font-size:17px;
       cursor:pointer;line-height:1;padding:2px 5px}
@@ -195,10 +249,10 @@ code{
 
 #aiLog{max-height:240px;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
 #aiLog:empty{display:none}
-.ai-msg{max-width:90%;padding:8px 11px;border-radius:11px;font-size:11.5px;line-height:1.55;white-space:pre-wrap}
-.ai-msg.bot{align-self:flex-start;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-bottom-left-radius:4px}
-.ai-msg.me{align-self:flex-end;background:linear-gradient(135deg,var(--gold-lt),var(--gold-dk));color:#16120a;border-bottom-right-radius:4px}
-.ai-msg.err{align-self:flex-start;background:rgba(255,90,90,.08);border:1px solid rgba(255,90,90,.3)}
+.ai-msg{max-width:90%;padding:8px 11px;border-radius:11px;font-size:12.5px;font-weight:400;line-height:1.55;white-space:pre-wrap}
+.ai-msg.bot{align-self:flex-start;background:var(--glass);border:1px solid var(--glass-line);border-bottom-left-radius:4px}
+.ai-msg.me{align-self:flex-end;background:linear-gradient(135deg,var(--gold-lt),var(--gold-dk));color:var(--gold-ink);border-bottom-right-radius:4px}
+.ai-msg.err{align-self:flex-start;background:rgba(179,57,44,.07);border:1px solid rgba(179,57,44,.3)}
 .ai-typing{align-self:flex-start;display:flex;gap:4px;padding:9px 11px}
 .ai-typing i{width:5px;height:5px;border-radius:50%;background:var(--gold);opacity:.4;animation:blink 1.3s infinite}
 .ai-typing i:nth-child(2){animation-delay:.18s}
@@ -207,47 +261,111 @@ code{
 
 .ai-chips{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px 0}
 .ai-chip{
-  padding:5px 10px;border-radius:999px;font-size:10.5px;cursor:pointer;font-family:inherit;
-  background:rgba(232,181,74,.07);border:1px solid var(--line);color:var(--gold);
+  padding:5px 10px;border-radius:999px;font-size:11.5px;cursor:pointer;font-family:inherit;
+  background:var(--hover);border:1px solid var(--line);color:var(--gold);
 }
-.ai-chip:hover{background:rgba(232,181,74,.18)}
+.ai-chip:hover{background:rgba(200,100,43,.18)}
 
 .ai-foot{display:flex;gap:7px;padding:10px 12px;align-items:flex-end}
 #aiText{
-  flex:1;resize:none;max-height:80px;padding:8px 10px;border-radius:9px;
-  background:#0f0e0d;border:1px solid rgba(255,255,255,.09);color:var(--text);
-  font:inherit;font-size:12px;outline:none;
+  flex:1;resize:none;max-height:80px;padding:8px 10px;border-radius:10px;
+  background:var(--panel-2);border:1px solid var(--line-soft);color:var(--text);
+  font:inherit;font-size:13px;font-weight:400;outline:none;
 }
-#aiText:focus{border-color:var(--gold)}
+#aiText:focus{border-color:var(--gold);background:var(--panel)}
 .ai-send{
   padding:8px 13px;border:0;border-radius:9px;cursor:pointer;font-family:inherit;
-  font-weight:800;font-size:11.5px;
-  background:linear-gradient(135deg,var(--gold-lt),var(--gold-dk));color:#16120a;
+  font-weight:700;font-size:11.5px;
+  background:linear-gradient(135deg,var(--gold-lt),var(--gold-dk));color:var(--gold-ink);
 }
 .ai-send:disabled{opacity:.45;cursor:default}
 .ai-tools{display:flex;align-items:center;gap:9px;padding:0 12px 11px}
-.ai-tools button{padding:5px 10px;font-size:10.5px}
+.ai-tools button{padding:5px 10px;font-size:11.5px}
 
 .divider{height:1px;background:var(--line-soft);margin:18px 0 14px}
 fieldset{border:0;padding:0;margin:0}
-/* ---------- calmer layout: tabs, cards, room to breathe ---------- */
-.tabs{display:flex;gap:4px;padding:10px 18px 0;border-bottom:1px solid var(--line)}
-.tab{flex:1;background:none;border:0;border-bottom:2px solid transparent;border-radius:0;
-  color:var(--muted);padding:10px 0 11px;font-size:12.5px;font-weight:700}
-.tab:hover{color:var(--text)}
-.tab.on{color:var(--gold);border-bottom-color:var(--gold)}
-.body{padding:20px 18px 24px}
-.pane .sec{background:var(--panel);border:1px solid var(--line-soft);border-radius:12px;padding:16px 16px 14px;margin-bottom:16px}
-.sec-t{margin-bottom:14px}
-label{margin:16px 0 7px}
-.row{margin:12px 0}
-.hint{margin-top:8px;line-height:1.6}
-.btns{gap:10px;margin-top:16px}
-#status{margin-top:18px}
 #acctModal[hidden]{display:none!important}
-.save-bar{position:sticky;bottom:0;background:var(--ink);padding:12px 0 2px;margin-top:4px}
+.save-bar{position:sticky;bottom:0;background:var(--paper);padding:12px 0 2px;margin-top:4px}
+#saveToast{
+  position:fixed;top:12px;right:12px;z-index:80;max-width:250px;
+  padding:8px 12px;border-radius:999px;font-size:12.5px;font-weight:700;
+  background:var(--panel);border:1px solid var(--ok);color:var(--ok);
+  box-shadow:var(--shadow);
+  opacity:0;transform:translateY(-6px);pointer-events:none;
+  transition:opacity .18s,transform .18s;
+}
+#saveToast.on{opacity:1;transform:none}
+#saveToast.sync{border-color:var(--gold);color:var(--gold)}
+#saveToast[hidden]{display:none}
+
+/* ---------- wide layout: left rail, top bar, two-column workspace ---------- */
+@media(min-width:900px){
+  .app{flex-direction:row}
+  .poptop{display:none}
+  .rail{
+    position:sticky;top:0;height:100vh;width:252px;flex:none;display:flex;flex-direction:column;
+    border-right:1px solid var(--line-soft);border-top:0;border-bottom:0;background:var(--panel);padding-bottom:16px;
+  }
+  .railtop{display:flex;padding:22px 18px 18px;flex-wrap:wrap;gap:12px}
+  .railtop .brandchip{width:38px;height:38px;border-radius:11px}
+  .railtop .brandtext b{font-size:15px}
+  .railtop .brandtext small{font-size:9.5px}
+  .railtop .themebtn{width:100%;order:3;margin:2px 0 0}
+  .tabs{flex-direction:column;gap:3px;padding:4px 12px 0;overflow:visible}
+  .tab{
+    flex:none;flex-direction:row;justify-content:flex-start;gap:9px;text-align:left;
+    padding:10px 12px;border-radius:9px;font-size:13px;font-weight:700;letter-spacing:0;text-transform:none;
+  }
+  .tab svg{width:17px;height:17px}
+  .tab.on{background:var(--hover)}
+  .tab.on::after{display:none}
+  .tab.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:3px;background:var(--gold)}
+  .advbtn{
+    display:flex;align-items:center;justify-content:center;margin:auto 14px 0;padding:10px;
+    border:1px solid var(--line-soft);border-radius:10px;background:none;color:var(--muted);
+    font:inherit;font-weight:700;font-size:12px;cursor:pointer;
+  }
+  .advbtn:hover{border-color:var(--gold);color:var(--gold)}
+  .topbar{
+    display:flex;position:sticky;top:0;z-index:20;align-items:flex-end;justify-content:space-between;gap:18px;
+    padding:20px 30px 14px;background:var(--paper);border-bottom:1px solid var(--line-soft);
+  }
+  .eyebrow{font-size:9.5px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:var(--gold)}
+  .pagetitle{margin:3px 0 0;font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1.1}
+  .body{padding:22px 30px 60px;max-width:980px;width:100%}
+  .sec{padding:20px 20px 18px;border-radius:16px}
+  .sec-t{font-size:11.5px}
+  label{font-size:13.5px}
+  .hint{font-size:12px}
+  .tab{font-size:14px}
+
+  /* workspace grids */
+  [data-pane=home]{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:16px;align-items:start}
+  [data-pane=home] .hero{grid-column:1/-1;margin-bottom:0}
+  [data-pane=home] #updateBanner,[data-pane=home] #studioBanner,[data-pane=home] #unseen{grid-column:1/-1;margin-bottom:0}
+  .qa{margin-bottom:0}
+  .act{margin-bottom:0}
+
+  [data-pane=settings]{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+  [data-pane=settings] .sec{margin-bottom:0}
+  [data-pane=settings] .save-bar{display:none}
+
+  #saveToast{right:26px;top:20px}
+}
+
+/* maintenance / update-required takeover */
+body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
+#maintScreen{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px 20px;box-sizing:border-box;background:#0b2038;color:#f4f1ea;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;text-align:center}
+#maintScreen[hidden]{display:none}
+.mt-box{max-width:340px}
+.mt-box img{margin:0 auto 14px;display:block}
+.mt-tag{font-size:11px;font-weight:700;letter-spacing:.16em;color:#F2B583;margin-bottom:10px}
+.mt-box h1{font-size:22px;line-height:1.2;margin:0 0 14px;color:#fff}
+.mt-box p{margin:0 0 10px;font-size:14px;line-height:1.55;color:#cbd6e6}
+.mt-box .mt-sub{color:#a9b5c7;font-size:12.5px}
 </style>
 <link rel="stylesheet" href="review.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <div id="maintScreen" hidden>
@@ -265,34 +383,46 @@ label{margin:16px 0 7px}
     <p class="mt-sub" id="maintSub">We will message you on Telegram as soon as it is back to normal.</p>
   </div>
 </div>
-<style>
-body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
-#maintScreen{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px 20px;box-sizing:border-box;background:#0b2038;color:#f4f1ea;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;text-align:center}
-#maintScreen[hidden]{display:none}
-.mt-box{max-width:340px}
-.mt-box img{margin:0 auto 14px;display:block}
-.mt-tag{font-size:11px;font-weight:700;letter-spacing:.16em;color:#F2B583;margin-bottom:10px}
-.mt-box h1{font-size:22px;line-height:1.2;margin:0 0 14px;color:#fff}
-.mt-box p{margin:0 0 10px;font-size:14px;line-height:1.55;color:#cbd6e6}
-.mt-box .mt-sub{color:#a9b5c7;font-size:12.5px}
-</style>
 
-<header>
-  <div class="brand">
-    <img class="mark" src="mark.png" alt="">
-    <img class="word" src="wordmark.png" alt="Lynch Digitance Studios">
+<div class="app">
+  <aside class="rail">
+    <div class="railtop">
+      <span class="brandchip"><img src="mark.png" alt=""></span>
+      <span class="brandtext"><b>Lynch <span>Digitance</span></b><small>Alerts</small></span>
+      <button class="themebtn" data-theme-toggle type="button">☾ Dark</button>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab on" data-tab="home" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/></svg>Home</button>
+      <button class="tab" data-tab="settings" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h4M12 12h8M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg>Settings</button>
+      <button class="tab" data-tab="reviews" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.4 5.9.9-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.2 5.9-.9Z"/></svg>Reviews</button>
+      <button class="tab" data-tab="help" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.3 2.4c-.6.3-.9.8-.9 1.5v.3"/><path d="M12 17h.01"/></svg>Help</button>
+    </nav>
+    <button class="advbtn" id="openAdv2" type="button">⚙ Advanced settings</button>
+  </aside>
+
+  <main class="main">
+    <header class="poptop">
+      <span class="brandchip"><img src="mark.png" alt=""></span>
+      <span class="brandtext"><b>Lynch <span>Digitance</span></b><small>Alerts</small></span>
+      <button class="themebtn" data-theme-toggle type="button">Dark mode</button>
+    </header>
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">Lynch Digitance · Alerts</div>
+        <h1 class="pagetitle" id="pageTitle">Home</h1>
+      </div>
+    </header>
+
+    <div class="body">
+
+  <div id="studioBanner" style="display:none" role="status">
+    <div class="banner">
+      <button class="bx" id="sbClose" title="Dismiss" aria-label="Dismiss this notice">✕</button>
+      <div class="t" id="sbTitle"></div>
+      <div class="n" id="sbText"></div>
+      <a class="lnk" id="sbLink" target="_blank" rel="noopener" hidden></a>
+    </div>
   </div>
-  <div class="tagline">Fiverr Alerts</div>
-</header>
-
-<nav class="tabs">
-  <button class="tab on" data-tab="home">Home</button>
-  <button class="tab" data-tab="settings">Settings</button>
-  <button class="tab" data-tab="reviews">Reviews</button>
-  <button class="tab" data-tab="help">Help</button>
-</nav>
-
-<div class="body">
 
 <section class="pane" data-pane="home">
   <div id="updateBanner" style="display:none">
@@ -314,16 +444,34 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
     </div>
   </div>
 
+  <div class="hero" id="hero">
+    <div class="hero-top">
+      <span class="live"><i></i><span id="heroState">Live</span></span>
+    </div>
+    <div class="hero-row">
+      <div>
+        <h2 id="heroTitle">Alerts are on</h2>
+        <p class="hero-sub"><span id="accounts">No Fiverr tab open yet</span></p>
+      </div>
+      <label class="bigswitch" title="Turn all alerts on or off">
+        <input type="checkbox" id="enabled"><i></i>
+        <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Alerts</span>
+      </label>
+    </div>
+  </div>
+
   <div id="unseen" style="display:none"></div>
 
+  <div class="qa">
+    <button id="test" class="primary"><span class="qi">✈</span><span id="testLbl">Send a test</span></button>
+    <button id="mute" class="sec-btn"><span class="qi">⏸</span><span id="muteLbl">Mute 1 hour</span></button>
+    <button id="aiOpen" class="sec-btn"><span class="qi">✦</span>Ask Lynch AI</button>
+    <button id="openInbox" class="sec-btn"><span class="qi">↗</span>Fiverr inbox</button>
+  </div>
 
-  <div id="status">Watching: <span id="accounts">no Fiverr tab detected</span></div>
-  <div id="log"></div>
-
-  <div class="btns">
-    <button id="test" class="primary">Send test</button>
-    <button id="mute" class="sec-btn">Mute 1h</button>
-    <button id="aiOpen" class="sec-btn">✦ Ask Lynch AI</button>
+  <div class="act">
+    <div class="act-h"><b>Recent activity</b></div>
+    <div id="log"></div>
   </div>
   <!-- ---------------- LYNCH AI ASSISTANT ---------------- -->
   <div id="aiBox" style="display:none">
@@ -356,18 +504,21 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
   <div class="sec">
     <div class="sec-t">Account</div>
     <div id="acctOut">
-      <div class="hint" style="margin-bottom:8px">Sign in to keep your settings on your account — sign in on any other browser and everything comes back automatically.</div>
+      <div class="hint" style="margin-bottom:8px">One sign-in and your setup follows you to any browser. Free, and no marketing emails — ever.</div>
       <input type="text" id="acctEmail" placeholder="Email" autocomplete="email">
       <div class="pw" style="margin-top:6px"><input type="password" id="acctPass" placeholder="Password (8+ characters)" autocomplete="current-password"
-             style="width:100%;padding:8px 10px;border:1px solid var(--line-soft);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:12.5px"><button type="button" class="eye" data-eye aria-label="Show password" title="Show password"><svg class="e-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="e-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19C5 19 1 12 1 12a18.6 18.6 0 0 1 5.1-5.9M9.9 4.2A10.9 10.9 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M1 1l22 22"/></svg></button></div>
+             style="width:100%;padding:8px 10px;border:1px solid var(--line-soft);border-radius:8px;background:var(--panel-2);color:var(--text);font:inherit;font-size:13.5px"><button type="button" class="eye" data-eye aria-label="Show password" title="Show password"><svg class="e-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="e-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19C5 19 1 12 1 12a18.6 18.6 0 0 1 5.1-5.9M9.9 4.2A10.9 10.9 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M1 1l22 22"/></svg></button></div>
       <div class="btns" style="margin-top:8px">
         <button id="acctLogin" class="primary">Sign in</button>
         <button id="acctRegister" class="sec-btn">Create account</button>
       </div>
     </div>
     <div id="acctIn" style="display:none">
-      <div class="hint" style="margin-top:0">Signed in as <b id="acctWho" style="color:var(--text)"></b> · settings sync automatically.</div>
+      <div class="hint" style="margin-top:0">Signed in as <b id="acctWho" style="color:var(--text)"></b> · your settings sync on their own.</div>
+      <label for="acctName" style="margin-top:10px">Name of account</label>
+      <input type="text" id="acctName" maxlength="24" placeholder="e.g. Rowan M." autocomplete="nickname">
       <div class="btns" style="margin-top:8px">
+        <button id="acctNameSave" class="sec-btn">Save name</button>
         <button id="acctSync" class="sec-btn">Sync now</button>
         <button id="acctLogout" class="sec-btn">Sign out</button>
       </div>
@@ -379,7 +530,6 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
   <!-- ---------------- general ---------------- -->
   <div class="sec" style="display:none">
     <div class="sec-t">General</div>
-    <div class="row"><input type="checkbox" id="enabled"><label for="enabled">Enabled</label></div>
     <div class="row"><input type="checkbox" id="desktopNotif"><label for="desktopNotif">Show desktop notification too</label></div>
     <div class="row"><input type="checkbox" id="privacyMode"><label for="privacyMode">Privacy mode — sender only, no message text</label></div>
   </div>
@@ -403,10 +553,10 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
         <button id="detect" class="sec-btn">Detect chat ID</button>
       </div>
       <div class="hint">
-        <b style="color:var(--text)">1.</b> <b style="color:var(--text)">@BotFather</b> → <code>/newbot</code> → paste the token → Save.<br>
-        <b style="color:var(--text)">2.</b> Open your bot in Telegram and send it <b style="color:var(--text)">hi</b>.
-        Bots can't message you first — skipping this causes "chat not found".<br>
-        <b style="color:var(--text)">3.</b> Press Detect chat ID → Save → Send test.
+        <b style="color:var(--text)">1.</b> In Telegram, talk to <b style="color:var(--text)">@BotFather</b>, send <code>/newbot</code> and paste the token above — it saves itself.<br>
+        <b style="color:var(--text)">2.</b> Open your bot and send it <b style="color:var(--text)">hi</b>.
+        Bots cannot message you first, so skipping this gives "chat not found".<br>
+        <b style="color:var(--text)">3.</b> Press Detect chat ID, then send a test from Home to check.
       </div>
     </fieldset>
 
@@ -432,10 +582,8 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
   <div class="sec">
     <div class="sec-t">Reply from Telegram</div>
     <div class="hint" style="margin:0 0 12px">
-      <b style="color:var(--text)">Off by default.</b> Swipe-reply to an alert in Telegram and the extension types your
-      reply into that buyer's conversation on Fiverr and presses Send for you.
-      Unlike everything else here, this <b style="color:var(--text)">writes</b> in your Fiverr tab, and Fiverr's rules
-      may restrict automation. Try it on one account first.
+      Reply to any alert from Telegram and the extension types it into that buyer's chat and sends it —
+      no need to open Fiverr. Needs a Lynch Alerts account and the Fiverr tab open.
     </div>
     <div class="row"><input type="checkbox" id="replyEnabled"><label for="replyEnabled">Reply to buyers from Telegram</label></div>
     <div id="replyBody" style="display:none">
@@ -448,11 +596,10 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
       </select>
       <div class="row"><input type="checkbox" id="replyConfirm"><label for="replyConfirm">Ask me to confirm in Telegram before sending</label></div>
       <div class="btns"><button id="replyCheck" class="sec-btn">Test the message box</button></div>
-      <div class="hint">Open any conversation in Fiverr first, then press the test. It only looks, it types nothing.
-        While this is on, "Detect chat ID" won't work (Telegram allows only one way of listening to a bot).</div>
+      <div class="hint">Open a Fiverr conversation first, then run the test. It only reads the page — nothing is typed.
+        While replies are on, "Detect chat ID" stops working, because Telegram allows only one listener per bot.</div>
     </div>
     <div class="hint" id="replyMsg" style="white-space:pre-line"></div>
-    <div class="hint">Tap ↩️ Reply under an alert, type your answer, then press ✅ Send. You confirm every reply before it goes out. Keep the Fiverr tab for that account open. While this is on, "Detect chat ID" does not work.</div>
   </div>
 
   <!-- ---------------- accounts ---------------- -->
@@ -473,8 +620,8 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
     <label for="maxNotifAgeMins">Ignore notifications older than (minutes)</label>
     <input type="number" id="maxNotifAgeMins" min="5" max="1440">
     <div class="hint">
-      Fiverr's panel keeps days of history. Without this, the first check after an
-      update would alert you about all of it. 60 is a sensible default.
+      Fiverr keeps days of history. This stops the first check after an update
+      from replaying all of it. 60 minutes is a good number.
     </div>
   </div>
 
@@ -482,8 +629,8 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
   <div class="sec" style="display:none">
     <div class="sec-t">Uptime</div>
     <div class="hint" style="margin-bottom:9px">
-      For unattended machines. A tab that logs out or crashes stops watching
-      silently — these make that failure loud.
+      Built for a computer that runs all day. If a tab logs out or dies, watching
+      stops without a sound — these make it noticeable.
     </div>
     <div class="row"><input type="checkbox" id="shareInstall"><label for="shareInstall">Count this install anonymously (once a day: a random ID, version and channel. No Fiverr data, messages or tokens)</label></div>
     <div class="row"><input type="checkbox" id="watchdog"><label for="watchdog">Warn me if an account stops being watched</label></div>
@@ -492,15 +639,13 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
     <label for="heartbeatHours">"Still watching" ping every (hours, 0 = off)</label>
     <input type="number" id="heartbeatHours" min="0" max="168">
     <div class="hint">
-      If the whole browser or server dies, the extension can't warn you —
-      so the missing heartbeat is your signal.
+      If the browser or computer dies, the ping that never arrives is your warning.
     </div>
   </div>
 
 
   <div class="btns save-bar">
-    <button id="save" class="primary" style="flex:1">Save settings</button>
-    <button id="openAdv" class="sec-btn" title="Account names, uptime, other channels and more">Advanced ↗</button>
+    <button id="openAdv" class="sec-btn" style="flex:1" title="Account names, uptime, other channels and more">Advanced settings ↗</button>
   </div>
 </section>
 
@@ -524,7 +669,7 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
     <div class="sec-t">Fix a problem</div>
     <div class="btns" style="flex-direction:column">
       <button id="diagnose" class="sec-btn">🩺 Diagnose a problem</button>
-      <button id="scanTest" class="sec-btn">🔍 Test: read my notifications now</button>
+      <button id="scanTest" class="sec-btn">🔍 Test: read notifications now</button>
       <button id="checkUp" class="sec-btn">Check for update</button>
     </div>
     <div class="hint" id="verLine"></div>
@@ -541,32 +686,31 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
     </div>
   </div>
 
-</div>
   <a class="sitelink" id="siteLink" href="https://alerts.lynchdigitancestudios.workers.dev"
      target="_blank" rel="noopener">
-    <span><b>lynchdigitancestudios</b> · alerts site</span>
+    <span><b>Lynch Digitance Alerts</b> · downloads and release notes</span>
     <span>Open →</span>
   </a>
-
-
 </section>
 
+    </div>
+  </main>
 </div>
 
 <!-- Sign-up prompt: shown when not signed in, dismissible. Kept short so it fits the popup without scrolling. -->
-<div id="acctModal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:50;display:flex;align-items:center;justify-content:center;padding:14px">
-  <div style="width:100%;background:var(--panel);border:1px solid var(--gold);border-radius:14px;padding:14px 14px 10px">
-    <div style="font-weight:800;font-size:14px;margin-bottom:3px">Create your free account</div>
-    <div class="hint" style="margin:0 0 8px;font-size:11.5px">Saves your settings, so any browser starts ready.</div>
+<div id="acctModal" hidden style="position:fixed;inset:0;background:var(--overlay);z-index:50;display:flex;align-items:center;justify-content:center;padding:14px">
+  <div style="width:100%;background:var(--panel);border:1px solid var(--gold);border-radius:14px;padding:14px 14px 10px;box-shadow:var(--shadow)">
+    <div style="font-weight:700;font-size:15px;margin-bottom:3px">Create your free account</div>
+    <div class="hint" style="margin:0 0 8px;font-size:12.5px">Your settings follow you to any browser. No marketing emails.</div>
     <input type="text" id="mEmail" placeholder="Email" autocomplete="email" style="margin-top:0">
     <div class="pw" style="margin-top:6px"><input type="password" id="mPass" placeholder="Password (8+ characters)" autocomplete="new-password"
-      style="width:100%;padding:8px 10px;border:1px solid var(--line-soft);border-radius:8px;background:var(--ink);color:var(--text);font:inherit;font-size:12.5px"><button type="button" class="eye" data-eye aria-label="Show password" title="Show password"><svg class="e-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="e-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19C5 19 1 12 1 12a18.6 18.6 0 0 1 5.1-5.9M9.9 4.2A10.9 10.9 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M1 1l22 22"/></svg></button></div>
+      style="width:100%;padding:8px 10px;border:1px solid var(--line-soft);border-radius:8px;background:var(--panel-2);color:var(--text);font:inherit;font-size:13.5px"><button type="button" class="eye" data-eye aria-label="Show password" title="Show password"><svg class="e-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="e-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19C5 19 1 12 1 12a18.6 18.6 0 0 1 5.1-5.9M9.9 4.2A10.9 10.9 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M1 1l22 22"/></svg></button></div>
     <div class="btns" style="margin-top:8px;gap:8px;flex-wrap:nowrap">
       <button id="mRegister" class="primary" style="flex:1;padding:8px 6px">Create account</button>
       <button id="mLogin" class="sec-btn" style="flex:1;padding:8px 6px">Sign in</button>
     </div>
     <div class="hint" id="mMsg" style="color:var(--bad);margin:6px 0 0;min-height:0"></div>
-    <button id="mLater" style="display:block;margin:6px auto 0;background:none;border:0;color:var(--muted);font-size:11.5px;text-decoration:underline">Maybe later</button>
+    <button id="mLater" style="display:block;margin:6px auto 0;background:none;border:0;color:var(--muted);font-size:12.5px;text-decoration:underline">Maybe later</button>
   </div>
 </div>
 
@@ -593,6 +737,8 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
     <div class="rvpick__label" id="rvPickLabel">Tap a star</div>
     <textarea id="rvText" maxlength="500" rows="4" placeholder="Anything you'd like to add? (optional)"></textarea>
     <div class="rvmodal__count"><span id="rvLen">0</span>/500</div>
+    <input type="text" id="rvName" maxlength="24" placeholder="Name shown with your review" autocomplete="nickname"
+      style="width:100%;margin-top:10px;padding:9px 11px;border:1px solid var(--line-soft);border-radius:10px;background:var(--panel-2);color:var(--text);font:inherit;font-size:13.5px">
     <div class="rvmodal__fine" id="rvFine"></div>
     <div class="rvmsg" id="rvErr" hidden></div>
     <button class="primary rvblock" id="rvSubmit" type="button" disabled>Send review</button>
@@ -613,6 +759,7 @@ body.maint > *:not(#maintScreen):not(script):not(style){display:none!important}
   </div>
 </div>
 
+<div id="saveToast" role="status" aria-live="polite" hidden>Saved</div>
 <script src="options.js"></script>
 <script src="review-ui.js"></script>
 </body>

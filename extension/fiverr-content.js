@@ -56,9 +56,11 @@
     /This is your first conversation with this person/i,
     /avoid sharing personal information/i,
     /Click here for more info/i,
-    /^(Got it|Report|Learn more|Show more|See all)$/i,
     /^\s*$/
   ];
+  /* Exact short button labels. A buyer can genuinely answer "Got it" or "See all"
+     in a message, so these only block the scraped (non-message) paths. */
+  const UI_BUTTON = /^(Got it|Report|Learn more|Show more|See all)$/i;
   const isJunk = t => UI_JUNK.some(r => r.test(t));
 
   /* A single alert should be a single message. Blobs this long are a container
@@ -169,8 +171,12 @@
   }, true);
 
   function send(evt) {
+    const atts = Array.isArray(evt.attachments) ? evt.attachments.slice(0, 4) : [];
     evt.text = clean(evt.text);
+    // A file with no caption is still a message worth alerting on.
+    if (!evt.text && atts.length) evt.text = '(sent a file)';
     if (!evt.text || isJunk(evt.text)) return;
+    if (evt.type !== 'message' && UI_BUTTON.test(evt.text)) return;
     if (evt.text.length > TOO_LONG_FOR_ONE_MESSAGE && evt.type !== 'brief') {
       dbg('dropped-oversize', { len: evt.text.length, head: evt.text.slice(0, 120) });
       return;
@@ -189,7 +195,8 @@
     /* Fingerprint is content-based, NOT path-based, so the message and its
        notification echo collapse to one alert. The worker keeps these across
        page loads, which is what stops the backlog replaying on every refresh. */
-    evt.fingerprint = (account + '|' + evt.text.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 140));
+    evt.fingerprint = (account + '|' + (evt.text + '|' + atts.map(a => a.name || a.url.split(/[?#]/)[0].slice(-40)).join(','))
+      .toLowerCase().replace(/[^a-z0-9|]/g, '').slice(0, 140));
 
     /* System-generated alerts ("you have N unread", bell pings) repeat the same
        words every time. Deduplicating them meant the FIRST one got through and
@@ -278,6 +285,65 @@
     return null;
   }
 
+  /* ------------------------------------------------------- attachments */
+
+  const ATT_KEYS = ['attachments', 'attachment', 'files', 'file', 'images', 'image', 'media', 'documents', 'document'];
+  const ATT_URL_KEYS = ['url', 'href', 'src', 'downloadUrl', 'download_url', 'fileUrl', 'file_url',
+    'attachmentUrl', 'attachment_url', 'imageUrl', 'image_url', 'thumbnailUrl', 'thumbnail_url'];
+  const ATT_NAME_KEYS = ['name', 'filename', 'fileName', 'file_name', 'title', 'originalName', 'original_name'];
+  const ATT_TYPE_KEYS = ['mimeType', 'mime_type', 'contentType', 'content_type', 'fileType', 'file_type', 'type', 'ext'];
+
+  function attKind(url, hint) {
+    const s = (url + ' ' + (hint || '')).toLowerCase();
+    if (/\.(mp4|mov|webm|m4v)(\?|#|$)/.test(s) || /video\//.test(s)) return 'video';
+    if (/\.(jpe?g|png|webp|heic|avif)(\?|#|$)/.test(s) || /image\/(jpeg|png|webp|heic|avif)/.test(s)) return 'image';
+    return 'document';
+  }
+
+  function fileOf(v) {
+    if (typeof v === 'string') return /^https?:\/\//i.test(v) ? { url: v } : null;
+    if (!v || typeof v !== 'object') return null;
+    const inner = (v.file && typeof v.file === 'object') ? v.file : {};
+    const url = pick(v, ATT_URL_KEYS) || pick(inner, ATT_URL_KEYS);
+    if (!url || !/^https?:\/\//i.test(url)) return null;
+    const hint = pick(v, ATT_TYPE_KEYS) || v.format || v.mime || '';
+    const name = String(pick(v, ATT_NAME_KEYS) || pick(inner, ATT_NAME_KEYS) || '').trim().slice(0, 90);
+    return { url, kind: attKind(url, hint), name };
+  }
+
+  /* Fiverr's own chrome (avatars, profile pictures) travels in the same shapes
+     as buyer files. Those must never be forwarded — but a real file URL must not
+     be mistaken for one: Fiverr can serve attachments under /users/<id>/, and an
+     explicit attachment/file/download path or a file extension wins. */
+  function isDecorative(url) {
+    const u = String(url || '');
+    if (/avatar|profile[\/_-]?(image|pic|photo)|user[\/_-]?(image|pic|photo)/i.test(u)) return true;
+    if (/\/(?:attachments?|files?|downloads?)\//i.test(u)) return false;
+    if (/\.(?:pdf|docx?|xlsx?|pptx?|zip|rar|txt|csv|psd|ai|svg|jpe?g|png|webp|gif|heic|avif|mp4|mov|webm|m4v)(\?|#|$)/i.test(u)) return false;
+    return /\/users\/\d+\//i.test(u) || /attachments\/profile/i.test(u);
+  }
+
+  function attachmentsOf(node) {
+    const found = [];
+    const seen = new Set();
+    const addFile = (f) => {
+      if (!f || found.length >= 4 || isDecorative(f.url)) return;
+      const key = f.url.split(/[?#]/)[0];
+      if (seen.has(key)) return;
+      seen.add(key);
+      found.push({ url: f.url.slice(0, 900), kind: f.kind, name: f.name || '' });
+    };
+    for (const k of ATT_KEYS) {
+      const v = node[k];
+      if (!v) continue;
+      for (const it of (Array.isArray(v) ? v : [v])) addFile(fileOf(it));
+    }
+    for (const k of ['attachmentUrl', 'attachment_url', 'fileUrl', 'file_url']) {
+      if (typeof node[k] === 'string') addFile(fileOf(node[k]));
+    }
+    return found;
+  }
+
   function walk(node, depth, out) {
     if (!node || depth > 8 || out.length > 12) return;
     if (Array.isArray(node)) { for (const n of node) walk(n, depth + 1, out); return; }
@@ -285,6 +351,7 @@
 
     const text = pick(node, TEXT_KEYS);
     const from = pick(node, NAME_KEYS);
+    const atts = attachmentsOf(node);
 
     /* A conversation message needs a real sender. Payloads carry your sent
        messages too, and with no reliable ownership flag an unattributed message
@@ -292,8 +359,10 @@
     const ts = nodeTime(node);
     const old = ts !== null && (Date.now() + curSkew) - ts > OLD_MS;   // history, not news
     if (old && text) dbg('dropped-old-json', { ageMin: Math.round(((Date.now() + curSkew) - ts) / 60000), head: text.slice(0, 50) });
-    if (!old && text && from && !isOwn(from) && text.length > 1) {
-      out.push({ type: 'message', from, fromUser: from, text });
+    if (!old && from && !isOwn(from) && ((text && text.length > 1) || atts.length)) {
+      const evt = { type: 'message', from, fromUser: from, text: text || '' };
+      if (atts.length) evt.attachments = atts;
+      out.push(evt);
     }
     /* System notifications — orders, reviews, briefs — legitimately have no
        sender, so the rule above would silently swallow them. They're admitted
@@ -311,6 +380,7 @@
         keys: Object.keys(e.detail.json || {}).slice(0, 25),
         sample: JSON.stringify(e.detail.json).slice(0, 1200)
       });
+      presenceFromJson(e.detail.json);   // data the page fetched anyway — see presence section
       if (Date.now() - bootTime < SETTLE) return;
       const sd = e.detail.serverDate ? Date.parse(e.detail.serverDate) : NaN;
       curSkew = isNaN(sd) ? 0 : sd - Date.now();
@@ -705,6 +775,76 @@
   }
   const countIn = (hay, needle) => needle ? hay.split(needle).length - 1 : 0;
 
+  /* ------------------------------------------------- delete one of my messages
+   * Fiverr has no message editing, so "edit" means delete + send the corrected
+   * text. Only the exact text of the last reply the extension sent is looked
+   * for, and the newest matching bubble is the one removed. Every step is
+   * guarded: a layout change fails with a message, never with a wrong delete. */
+  async function deleteOwnMessage(text) {
+    const want = normSp(text).slice(0, 300);
+    if (want.length < 2) return { ok: false, error: 'no text to look for' };
+    const boxes = [...document.querySelectorAll('textarea, input, [contenteditable=""], [contenteditable="true"]')];
+    const inBox = el => boxes.some(b => b === el || b.contains(el));
+
+    const matches = [];
+    for (const el of document.querySelectorAll('[class*="message" i], [class*="bubble" i], p, div')) {
+      if (inBox(el)) continue;
+      const own = normSp(el.innerText || '');
+      if (!own) continue;
+      const hit = own === want || (own.endsWith(want) && own.length - want.length < 40);
+      if (!hit) continue;
+      if ([...el.children].some(c => normSp(c.innerText || '').includes(want))) continue;  // innermost only
+      matches.push(el);
+    }
+    if (!matches.length) return { ok: false, error: 'I could not find that message in the conversation' };
+    const bubble = matches[matches.length - 1];
+
+    let scope = bubble;
+    for (let i = 0; i < 3 && scope.parentElement; i++) scope = scope.parentElement;
+    const pick = (root, re) => [...root.querySelectorAll('button, [role="button"], [role="menuitem"], li, a')]
+      .filter(shown)
+      .find(b => re.test(((b.getAttribute('aria-label') || '') + ' ' +
+        (b.getAttribute('title') || '') + ' ' + (b.innerText || '')).toLowerCase()));
+
+    let del = pick(scope, /\bdelete\b/);
+    if (del) {
+      del.click();
+    } else {
+      const menu = pick(scope, /\b(more|options|actions)\b/) ||
+        [...scope.querySelectorAll('button, [role="button"]')].find(b => shown(b) && b.querySelector('svg') && !normSp(b.innerText));
+      if (!menu) return { ok: false, error: 'I could not find the message menu' };
+      menu.click();
+      await sleepMs(350);
+      del = [...document.querySelectorAll('[role="menuitem"], li, button, [role="button"]')]
+        .filter(shown)
+        .find(b => /^\s*(delete|delete message)\s*$/i.test(normSp(b.innerText)) ||
+          /\bdelete\b/.test(((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '')).toLowerCase()));
+      if (!del) {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return { ok: false, error: 'no Delete option appeared in the menu' };
+      }
+      del.click();
+    }
+    await sleepMs(350);
+
+    const every = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"], [class*="modal" i] button')]
+      .filter(shown).find(b => /delete for everyone/i.test(normSp(b.innerText)));
+    if (every) { every.click(); await sleepMs(250); }
+    const confirm = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"], [class*="modal" i] button')]
+      .filter(shown).find(b => /^\s*(delete|yes,? delete|remove)\b/i.test(normSp(b.innerText)));
+    if (confirm) confirm.click();
+
+    const t0 = Date.now();
+    while (Date.now() - t0 < 4000) {
+      await sleepMs(300);
+      if (!document.contains(bubble)) return { ok: true };
+      const left = [...document.querySelectorAll('[class*="message" i], [class*="bubble" i], p, div')]
+        .filter(el => !inBox(el) && normSp(el.innerText || '') === want).length;
+      if (!left) return { ok: true };
+    }
+    return { ok: false, error: 'the delete dialog did not finish' };
+  }
+
   async function doReply(job) {
     const acct = refreshAccount();
     if (!acct || acct.toLowerCase() !== String(job.account).toLowerCase()) {
@@ -728,6 +868,26 @@
       await sleepMs(5000);                 // long enough to see it if you are watching
       clearBox(box);
       return { ok: true, sent: false };
+    }
+
+    /* ✏️ Edit flow: the corrected text is already typed, so remove the old
+       message now. If that fails nothing is sent and the draft is cleared —
+       better no change than a duplicate. */
+    if (job.deleteText) {
+      const del = await deleteOwnMessage(job.deleteText);
+      if (!del.ok) {
+        clearBox(box);
+        return { ok: false, error: 'I could not remove the old message (' + del.error + '), so I sent nothing.' };
+      }
+      await sleepMs(400);
+      if (boxText(box) !== want) {
+        typeInto(box, job.text);
+        await sleepMs(350);
+        if (boxText(box) !== want) {
+          clearBox(box);
+          return { ok: false, error: 'The text was lost while removing the old message, so nothing was sent.' };
+        }
+      }
     }
 
     const probe = want.slice(0, 40);
@@ -759,12 +919,24 @@
 
   chrome.runtime.onMessage.addListener((m, sender, respond) => {
     if (m.kind === 'fvn-do-reply') { doReply(m).then(respond, e => respond({ ok: false, error: String(e) })); return true; }
+    if (m.kind === 'fvn-delete-last') {
+      const acct = refreshAccount();
+      if (!acct || acct.toLowerCase() !== String(m.account).toLowerCase()) {
+        return respond({ ok: false, error: 'This Fiverr tab is signed in as ' + (acct || 'an unknown account') + '.' });
+      }
+      if (!location.pathname.toLowerCase().includes('/inbox/' + String(m.buyer).toLowerCase())) {
+        return respond({ ok: false, error: 'That conversation is not open in this tab.' });
+      }
+      deleteOwnMessage(m.text).then(respond, e => respond({ ok: false, error: String(e) }));
+      return true;
+    }
     if (m.kind === 'fvn-composer-test') { respond(composerReport()); }
   });
 
   /* The popup asks the page directly — the content script is the only thing that
      can see the notification panel. */
   chrome.runtime.onMessage.addListener((m, sender, respond) => {
+    if (m.kind === 'fvn-presence-test') { respond(presenceReport()); return; }
     if (m.kind !== 'fvn-test-scan') return;
     let rows = [];
     try { rows = sweepNotifications('test', true) || []; } catch (e) { /* report empty */ }
@@ -916,6 +1088,249 @@
   function stripSender(text, sender) {
     if (!sender) return text;
     return text.startsWith(sender) ? (text.slice(sender.length).trim() || text) : text;
+  }
+
+  /* ------------------------------------------------- buyer online presence
+   * Fiverr marks buyers who are online with a green dot / "Active now". The markup is
+   * not public, so this reads a few conservative signals, scoped to inbox rows — never
+   * the message preview text, which could mention "online". Only a change from offline
+   * to online is reported, and the first state seen for a buyer is remembered silently,
+   * so opening the inbox does not alert about everyone who happens to be online. */
+
+  const presence = new Map();                 // buyer -> last known online state
+  const presenceReadyAt = bootTime + SETTLE;  // rows are still drawing during boot
+
+  const ONLINE_SEL = [
+    '[class*="online" i]', '[aria-label*="online" i]', '[title*="online" i]',
+    '[data-testid*="online" i]', '[class*="presence" i]', '[class*="status" i]'
+  ].join(',');
+  const ONLINE_WORD = /^(online|online now|active now|active today|online today)$/i;
+
+  const rowBuyer = row => {
+    const a = row.querySelector('a[href*="/inbox/"]') || row.closest('a[href*="/inbox/"]');
+    const m = a && /\/inbox\/([A-Za-z0-9_.-]{2,40})/.exec(a.getAttribute('href') || '');
+    return m ? m[1] : null;
+  };
+  const onlineLabel = el => {
+    const bits = ((el.className && String(el.className)) || '') + ' ' +
+                 (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' +
+                 (el.getAttribute('data-testid') || '');
+    return /online/i.test(bits) && !/offline/i.test(bits);
+  };
+  const onlineWord = el => {
+    const t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    return t.length <= 24 && ONLINE_WORD.test(t);
+  };
+  /* A dot is only a few pixels wide, so the reply section's `shown()` is too strict.
+     Hidden dots (Fiverr may render both states and hide one) must never count. */
+  const visible = el => {
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 &&
+           s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
+  };
+  /* Fiverr's class names are random per build, so a presence dot is also
+     recognised by what it looks like: a small round element painted green.
+     Only background/fill count — green *text* is never a dot. */
+  const GREEN_DOT_SEL = 'span, i, svg, circle, [class*="dot" i], [class*="badge" i], [class*="status" i], [class*="presence" i]';
+  const looksLikeGreenDot = el => {
+    if (!visible(el)) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.width > 20 || Math.abs(r.width - r.height) > 6) return false;
+    const s = getComputedStyle(el);
+    const paints = [s.backgroundColor, s.fill, s.boxShadow];
+    for (const v of paints) {
+      const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(v || '');
+      if (!m) continue;
+      const [rr, gg, bb] = [+m[1], +m[2], +m[3]];
+      if (gg >= 90 && gg > rr + 30 && gg > bb + 10) return true;
+    }
+    return false;
+  };
+  const rowOnline = row => {
+    for (const el of row.querySelectorAll(ONLINE_SEL)) {
+      if (!visible(el)) continue;
+      if (onlineLabel(el) || onlineWord(el)) return true;
+    }
+    for (const el of row.querySelectorAll(GREEN_DOT_SEL)) {
+      if (looksLikeGreenDot(el)) return true;
+    }
+    return false;
+  };
+  /* Conversation rows: try the known shapes first; Fiverr renames classes every
+     build, so fall back to the buyer link and walk up to the block that holds
+     exactly that one link (never the whole list). */
+  function rowsFromLinks() {
+    const out = [];
+    const seen = new Set();
+    for (const a of document.querySelectorAll('a[href*="/inbox/"]')) {
+      const m = /\/inbox\/([A-Za-z0-9_.-]{2,40})/.exec(a.getAttribute('href') || '');
+      if (!m || seen.has(m[1])) continue;
+      let n = a;
+      while (n.parentElement &&
+             n.parentElement.querySelectorAll('a[href*="/inbox/"]').length === 1) n = n.parentElement;
+      if (rowBuyer(n) !== m[1]) continue;
+      seen.add(m[1]);
+      out.push(n);
+    }
+    return out;
+  }
+  function inboxRows() {
+    const rows = [...document.querySelectorAll(
+      '[data-conversation-id], [class*="conversation-row"], [class*="inbox-row"], [role="listitem"]')];
+    const have = new Set(rows.map(rowBuyer).filter(Boolean));
+    const buyers = [...document.querySelectorAll('a[href*="/inbox/"]')]
+      .map(a => (/\/inbox\/([A-Za-z0-9_.-]{2,40})/.exec(a.getAttribute('href') || '') || [])[1])
+      .filter(Boolean);
+    if (buyers.some(b => !have.has(b))) rows.push(...rowsFromLinks());
+    return rows;
+  }
+
+  function presenceTransition(buyer, on) {
+    const prev = presence.get(buyer);
+    presence.set(buyer, on);
+    if (!on || prev === true) return;
+    /* The first full scan primes everyone silently, so opening the inbox is not
+       a burst of "came online" alerts. After that, a buyer seen online for the
+       first time (a row that just appeared) is a real change. */
+    if (prev === undefined && !presencePrimed) return;
+    chrome.runtime.sendMessage({ kind: 'fvn-event', event: {
+      type: 'online', from: buyer, fromUser: buyer, text: 'is online now',
+      account: account || 'unidentified', ts: Date.now(), url: inboxLink(buyer),
+      noDedupe: true, fingerprint: 'online|' + buyer + '|' + Date.now()
+    } }).catch(() => {});
+    dbg('presence-on', { buyer });
+  }
+
+  let presencePrimed = false;
+  function scanPresence(reason) {
+    if (!/\/inbox/i.test(location.pathname)) return;
+    if (Date.now() < presenceReadyAt) return;
+    inboxRows().forEach(row => {
+      const buyer = rowBuyer(row);
+      if (buyer) presenceTransition(buyer, rowOnline(row));
+    });
+    if (!presencePrimed) {
+      presencePrimed = true;
+      dbg('presence-primed', { reason, known: presence.size });
+      return;
+    }
+    dbg('presence-scan', { reason, known: presence.size });
+  }
+
+  /* Presence also arrives as data. Fiverr repaints the green dot only when its own
+     list re-renders (often not until a reload), but the conversation payloads and
+     socket frames it already fetches carry the same state. Reading them is still
+     passive. Scoped hard: only buyers that already have an inbox row, and only
+     after the first full scan has primed the map — so neither the account's own
+     records nor a page load can produce a burst of "came online" alerts. */
+  const JSON_NAME_KEY = /^(user_?name|username|handle|nick_?name|nickname|seller_?name|buyer_?name|contact_?name)$/i;
+  const JSON_PRESENCE_KEY = /^(is_?online|online|online_?status|presence|presence_?status|presence_?info|availability|status|user_?status|user_?presence)$/i;
+  const JSON_ON_WORD = /^(1|true|yes|y|online|online_?now|active_?now|available)$/i;
+  const JSON_OFF_WORD = /^(0|false|no|n|offline|away|inactive|unavailable|busy)$/i;
+  let jsonPresenceHits = 0, jsonPresenceLast = null;
+
+  function presenceState(v) {
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'number') return v === 1 ? true : v === 0 ? false : null;
+    if (typeof v === 'string') {
+      const s = v.trim().toLowerCase().replace(/[\s-]+/g, '_');
+      if (JSON_ON_WORD.test(s)) return true;
+      if (JSON_OFF_WORD.test(s)) return false;
+    }
+    return null;
+  }
+  function presenceEntry(node) {
+    let name = null, on = null;
+    for (const k of Object.keys(node)) {
+      const v = node[k];
+      if (name === null && JSON_NAME_KEY.test(k) && validUser(v)) name = v.trim();
+      if (on === null && JSON_PRESENCE_KEY.test(k)) {
+        if (v && typeof v === 'object') {
+          const inner = presenceState(v.online ?? v.isOnline ?? v.is_online ?? v.active ?? v.status ?? v.presence);
+          if (inner !== null) on = inner;
+        } else {
+          const s = presenceState(v);
+          if (s !== null) on = s;
+        }
+      }
+    }
+    return name && on !== null ? [name, on] : null;
+  }
+  let knownPresenceAt = 0, knownPresenceSet = new Set();
+  function knownPresenceBuyers() {
+    if (Date.now() - knownPresenceAt > 5000) {
+      knownPresenceSet = new Set(inboxRows().map(rowBuyer).filter(Boolean));
+      const cur = /\/inbox\/([A-Za-z0-9_.-]{3,40})/i.exec(location.pathname);
+      if (cur) knownPresenceSet.add(cur[1]);
+      knownPresenceAt = Date.now();
+    }
+    return knownPresenceSet;
+  }
+  function presenceFromJson(root) {
+    if (!presencePrimed || !root || typeof root !== 'object') return;
+    const found = [];
+    let nodes = 0;
+    (function visit(node, depth) {
+      if (!node || typeof node !== 'object' || depth > 7 || nodes > 3000 || found.length > 40) return;
+      nodes++;
+      if (!Array.isArray(node)) {
+        const hit = presenceEntry(node);
+        if (hit) found.push(hit);
+      }
+      for (const k in node) visit(node[k], depth + 1);
+    })(root, 0);
+    if (!found.length) return;
+    const known = knownPresenceBuyers();
+    let matched = 0;
+    for (const [name, on] of found) {
+      if (!known.has(name)) continue;
+      matched++;
+      jsonPresenceHits++;
+      jsonPresenceLast = { buyer: name, on, ts: Date.now() };
+      presenceTransition(name, on);
+    }
+    if (matched) dbg('presence-json', { matched, of: found.length });
+  }
+
+  /* The dot usually appears by a class change, not a re-render, so watch attributes too.
+     Debounced: Fiverr mutates constantly while messages animate. */
+  let presenceTimer = 0;
+  const queuePresence = () => {
+    clearTimeout(presenceTimer);
+    presenceTimer = setTimeout(() => { try { scanPresence('ui'); } catch {} }, 1200);
+  };
+  try {
+    new MutationObserver(queuePresence).observe(document.body, {
+      childList: true, subtree: true,
+      attributes: true, attributeFilter: ['class', 'aria-label', 'title', 'data-testid']
+    });
+  } catch {}
+  setInterval(() => { try { scanPresence('poll'); } catch {} }, 15000);
+  setTimeout(() => { try { scanPresence('prime'); } catch {} }, SETTLE + 600);
+  addEventListener('focus', () => { try { queuePresence(); } catch {} });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { try { queuePresence(); } catch {} }
+  });
+
+  /* What online detection can see right now — used to tune the selectors from
+     Advanced → Troubleshooting → "Check online detection". */
+  function presenceReport() {
+    const rows = [];
+    inboxRows().forEach(row => {
+      const buyer = rowBuyer(row);
+      if (!buyer) return;
+      const hints = [...row.querySelectorAll(ONLINE_SEL)].slice(0, 6).map(el => ({
+        cls: String(el.className || '').slice(0, 60),
+        aria: el.getAttribute('aria-label') || null,
+        title: el.getAttribute('title') || null,
+        text: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40)
+      }));
+      const dots = [...row.querySelectorAll(GREEN_DOT_SEL)].filter(looksLikeGreenDot).length;
+      rows.push({ buyer, online: rowOnline(row), dots, state: presence.has(buyer) ? presence.get(buyer) : null, hints });
+    });
+    return { ok: true, account, page: location.pathname, ready: Date.now() >= presenceReadyAt,
+             primed: presencePrimed, json: { hits: jsonPresenceHits, last: jsonPresenceLast },
+             rows: rows.slice(0, 40) };
   }
 
   /* -------------------------------------------------------------- liveness */
